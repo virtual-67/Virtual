@@ -250,7 +250,7 @@ final class DropDocumentView: NSView {
 
     private func urls(_ info: NSDraggingInfo) -> [URL] {
         (info.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? [])
-            .filter { Library.supportedExtensions.contains($0.pathExtension.lowercased()) }
+            .filter { Library.supportedExtensions.contains($0.pathExtension.lowercased()) || D3DMetal.looksLikeToolkit($0) }
     }
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
         guard onDrop != nil, !urls(sender).isEmpty else { return [] }
@@ -260,7 +260,9 @@ final class DropDocumentView: NSView {
     override func draggingExited(_ sender: NSDraggingInfo?) { highlighted = false }
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
         highlighted = false
-        return onDrop?(urls(sender)) ?? false
+        let dropped = urls(sender)
+        if let toolkit = dropped.first(where: D3DMetal.looksLikeToolkit) { D3DMetalSetup.shared.open(toolkit); return true }
+        return onDrop?(dropped) ?? false
     }
     override func draw(_ dirtyRect: NSRect) {
         guard highlighted else { return }

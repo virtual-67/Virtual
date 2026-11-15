@@ -424,15 +424,12 @@ final class MainWindowController: NSWindowController, NSOutlineViewDataSource, N
         let graphics = NSMenuItem(title: "Grafik", action: nil, keyEquivalent: "")
         let graphicsMenu = NSMenu()
         let current = (try? String(contentsOf: room.prefixURL.appendingPathComponent(".virtual/graphics-backend"), encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "dxvk"
-        var backends = [("Kompatibilität (DXVK)", "dxvk"), ("Metal (DXMT, experimentell)", "dxmt")]
-        // Apples D3DMetal (Game Porting Toolkit) darf Virtual nicht mitliefern; erscheint,
-        // sobald der Nutzer es nach ~/Library/Application Support/Virtual/D3DMetal importiert hat.
-        let d3dmetal = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Application Support/Virtual/D3DMetal", isDirectory: true)
-        if current == "d3dmetal" || ((try? FileManager.default.contentsOfDirectory(atPath: d3dmetal.path)) ?? []).contains(where: {
-            FileManager.default.fileExists(atPath: d3dmetal.appendingPathComponent("\($0)/wine/x86_64-windows/d3d11.dll").path)
-        }) {
-            backends.append(("Apple D3DMetal (DirectX 11/12, Spiele)", "d3dmetal"))
+        var backends = [("Kompatibilität (DXVK)", "dxvk")]
+        if D3DMetal.dxmtSupported || current == "dxmt" { backends.append(("Metal (DXMT, experimentell)", "dxmt")) }
+        // Apples D3DMetal darf Virtual nicht mitliefern: Auf Macs mit Apple-Chip führt der Eintrag
+        // durch Download und Import des Game Porting Toolkits und stellt den Raum danach um.
+        if D3DMetal.isSupported || current == "d3dmetal" {
+            backends.append((D3DMetal.isInstalled ? "Apple D3DMetal (DirectX 11/12, Spiele)" : "Apple D3DMetal (DirectX 11/12, Spiele) einrichten…", "d3dmetal"))
         }
         for (name, backend) in backends {
             let item = ActionMenuItem(name) { [weak self] in
@@ -441,7 +438,11 @@ final class MainWindowController: NSWindowController, NSOutlineViewDataSource, N
                     self.showError("Bitte zuerst die Programme in diesem Raum beenden, bevor du die Grafik wechselst.")
                     return
                 }
-                self.runSetup(.graphics(backend), in: room)
+                guard backend == "d3dmetal" else { self.runSetup(.graphics(backend), in: room); return }
+                D3DMetalSetup.shared.prepare { [weak self] in
+                    guard let self, !Launcher.shared.hasRunning(in: room), PrefixSetup.current(in: room) == nil else { return }
+                    self.runSetup(.graphics("d3dmetal"), in: room)
+                }
             }
             item.state = current == backend ? .on : .off
             item.isEnabled = room.isReady && PrefixSetup.current(in: room) == nil

@@ -12,6 +12,12 @@ if [ ! -f "$CACHE/winetricks" ] || [ "$(shasum -a 256 "$CACHE/winetricks" | awk 
     [ "$(shasum -a 256 "$CACHE/winetricks.part" | awk '{print $1}')" = "$SHA" ] || { rm -f "$CACHE/winetricks.part"; exit 1; }
     mv "$CACHE/winetricks.part" "$CACHE/winetricks"
 fi
+# Ein schon vorhandenes cabextract (von scripts/build-compat-runtime.sh für ältere macOS gebaut)
+# bleibt; nur sonst Homebrews nehmen.
+if [ -x "$DEST/bin/cabextract" ]; then
+    cp "$CACHE/winetricks" "$DEST/winetricks"; chmod 755 "$DEST/winetricks"
+    echo "==> Winetricks vorbereitet (cabextract vorhanden)."; exit 0
+fi
 CAB="$(command -v cabextract || true)"
 [ -n "$CAB" ] || { echo "Build benötigt cabextract (brew install cabextract)." >&2; exit 1; }
 # Homebrew's cabextract statically includes libmspack; reject unexpected private

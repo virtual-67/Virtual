@@ -194,7 +194,9 @@ final class SettingsWindowController: NSWindowController {
             runtimeStatus.stringValue = "✓ Runtime gefunden."
             runtimeStatus.textColor = .systemGreen
         } else {
-            runtimeStatus.stringValue = "✗ Keine Runtime. build-wine.sh oder scripts/make-runtime-from-brew.sh ausführen."
+            runtimeStatus.stringValue = EngineSetup.shared.canDownload
+                ? "✗ Windows-Engine fehlt. Auf der Raum-Seite „Engine laden“ wählen."
+                : "✗ Keine Runtime. build-wine.sh oder scripts/make-runtime-from-brew.sh ausführen."
             runtimeStatus.textColor = .systemRed
         }
     }

@@ -21,6 +21,11 @@ RUNTIME="${WINMAC_RUNTIME:-$ROOT/runtime}"
 [ -f "$RUNTIME/wine-build/lib/icu/x86_64-windows/icu.dll" ] && [ -f "$RUNTIME/wine-build/lib/icu/i386-windows/icu.dll" ] || {
     echo "Windows ICU is missing; run scripts/build-icu.sh --install first." >&2; exit 1;
 }
+for arch in x86 x86_64; do
+    [ -f "$RUNTIME/wine-build/share/wine/gecko/wine-gecko-2.47.4-$arch.msi" ] || {
+        echo "Wine Gecko 2.47.4 ($arch) is missing in share/wine/gecko (https://dl.winehq.org/wine/wine-gecko/2.47.4/)." >&2; exit 1;
+    }
+done
 mkdir -p "$(dirname "$DEST")"
 STAGE="$(mktemp -d "$(dirname "$DEST")/.engine.XXXXXX")"
 trap 'rm -rf "$STAGE"' EXIT
@@ -59,6 +64,16 @@ chmod 755 "$STAGE/runtime/sspi/bin/virtual-ntlm-auth"
     echo "Packaged Python cannot load its authentication support." >&2; exit 1;
 }
 cp "$ROOT/LICENSE" "$STAGE/LICENSE"
+# Every Mach-O must run on the oldest supported macOS (DXMT's winemetal.so needs macOS 15 and is
+# only used there). clang otherwise silently targets the build Mac's own macOS version.
+MACOS_MIN="${VIRTUAL_MACOS_MIN:-13.0}"
+TOO_NEW="$(find "$STAGE/runtime" -type f \( -name '*.so' -o -name '*.dylib' -o -perm -u+x \) ! -name winemetal.so -print0 \
+    | xargs -0 -n 50 otool -l 2>/dev/null | awk -v min="$MACOS_MIN" '
+        /:$/ { file = $0 } /LC_BUILD_VERSION/ { b = 1 }
+        b && /minos/ { split($2, v, "."); split(min, m, ".");
+                       if (v[1] + 0 > m[1] + 0 || (v[1] + 0 == m[1] + 0 && v[2] + 0 > m[2] + 0)) print file " " $2; b = 0 }')"
+[ -z "$TOO_NEW" ] || { echo "Engine files need a newer macOS than $MACOS_MIN:" >&2; echo "$TOO_NEW" | head -20 >&2; exit 1; }
+
 # Content identity also changes when engine patches change without an app version bump.
 (cd "$STAGE" && find runtime scripts thirdparty setup-graphics.sh -type f -exec shasum -a 256 {} + | LC_ALL=C sort | shasum -a 256 | awk '{print $1}') > "$STAGE/engine-version"
 rm -rf "$DEST"

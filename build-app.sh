@@ -44,10 +44,13 @@ cat > "$CONTENTS/Info.plist" <<PLIST
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>$VERSION</string>
     <key>CFBundleVersion</key><string>$BUILD_NUMBER</string>
-    <key>LSMinimumSystemVersion</key><string>12.0</string>
+    <key>LSMinimumSystemVersion</key><string>13.0</string>
     <key>NSHighResolutionCapable</key><true/>
     <key>NSHumanReadableCopyright</key><string>© 2026 Daniel Özdek · kostenlos, LGPL-2.1 oder später</string>
     <key>NSPrincipalClass</key><string>NSApplication</string>
+    <key>NSMicrophoneUsageDescription</key><string>Windows-Programme in Virtual (Sprachchat, Videokonferenzen, Aufnahmen) möchten dein Mikrofon benutzen.</string>
+    <key>NSCameraUsageDescription</key><string>Windows-Programme in Virtual (Videokonferenzen, Webcam-Apps) möchten deine Kamera benutzen.</string>
+    <key>NSDownloadsFolderUsageDescription</key><string>Virtual übernimmt Apples Game Porting Toolkit (D3DMetal für Spiele) aus deinem Downloads-Ordner.</string>
     $ICON_KEY
     <key>CFBundleDocumentTypes</key>
     <array>
@@ -89,6 +92,16 @@ if command -v x86_64-w64-mingw32-gcc >/dev/null 2>&1; then
         -o "$CONTENTS/Resources/program-runner.exe" -lole32 -luuid
 elif [ "${WINMAC_BUNDLE_ENGINE:-0}" = 1 ]; then
     echo "Release benötigt mingw-w64 für die Windows-Helfer." >&2
+    exit 1
+fi
+
+# Spiele-Engine für Apples D3DMetal: ntdll.so ohne Patch 0028 (scripts/build-d3dmetal-ntdll.sh),
+# passend zu genau einer Engine-ntdll (pairs-with). Virtual klont daraus beim Nutzer die Spiele-Engine.
+if [ -f "$ROOT/runtime/d3dmetal/ntdll.so" ] && [ -f "$ROOT/runtime/d3dmetal/pairs-with" ]; then
+    mkdir -p "$CONTENTS/Resources/D3DMetal"
+    cp "$ROOT/runtime/d3dmetal/ntdll.so" "$ROOT/runtime/d3dmetal/pairs-with" "$CONTENTS/Resources/D3DMetal/"
+elif [ "${WINMAC_REQUIRE_D3DMETAL:-0}" = 1 ]; then
+    echo "Release braucht runtime/d3dmetal (scripts/build-d3dmetal-ntdll.sh)." >&2
     exit 1
 fi
 

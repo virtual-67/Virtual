@@ -36,6 +36,9 @@ English translation.
 
 ## Quick start (works right away, no source build)
 
+**Requirements:** macOS 13 Ventura or newer, a Mac with Apple silicon (Rosetta 2) or
+Intel. DXMT needs macOS 15; Apple's D3DMetal needs Apple silicon and macOS 14.
+
 For users: download `Virtual-<version>.zip` from the latest release, move
 `Virtual.app` to Applications and open it. On first launch Virtual offers to
 download its engine (Wine engine, Wine Mono, DXVK, setup scripts and the local
@@ -339,6 +342,30 @@ Publish a new version (requires the GitHub CLI `gh`):
 ```
 
 ## Graphics (3D)
+
+In the app: a room's **…** menu → **Grafik** picks the backend per room.
+
+### Apple D3DMetal (DirectX 11/12 games, recommended on Apple silicon)
+
+Apple's D3DMetal (from the *Game Porting Toolkit*) translates DirectX 11 and 12
+directly to Metal and is usually much faster than DXVK, including DirectX 12 games.
+Apple's license does not allow Virtual to ship it, so every user downloads it once:
+
+1. In a room choose **… → Grafik → Apple D3DMetal (DirectX 11/12, Spiele) einrichten…**
+2. Click **Bei Apple laden** (download from Apple) and sign in with your Apple ID (free) to download the
+   *Game Porting Toolkit* DMG. Virtual watches `Downloads`, imports the toolkit by
+   itself and switches the room to D3DMetal.
+   You can also pick the DMG with **Datei auswählen…** or drop it onto Virtual's window
+   or Dock icon. `Virtual.app/Contents/MacOS/Virtual --setup-d3dmetal [Toolkit.dmg]`
+   does the same from a terminal.
+
+The toolkit lands in `~/Library/Application Support/Virtual/D3DMetal/<version>`.
+D3DMetal needs its own engine variant (the engine with a `ntdll.so` that keeps
+CrossOver's TEB mirroring, built by `scripts/build-d3dmetal-ntdll.sh` and shipped in the
+app); Virtual creates it as an APFS clone under `…/Virtual/Engines/d3dmetal` and
+refreshes it after engine updates, never while a game runs from it.
+
+### Command line
 
 ```bash
 ./setup-graphics.sh        # set up DXVK for DirectX 10/11 (or the room's last choice)

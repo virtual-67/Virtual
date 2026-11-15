@@ -56,6 +56,21 @@ run_logged "$BIN/virtualboot" -i || fail "virtualboot ist gescheitert (Exitcode 
 # wineboot arbeitet nach dem Rückkehren teils noch im Hintergrund weiter.
 wait_server 30
 
+# Wine Gecko (eingebauter Internet Explorer/mshtml: Hilfe-Fenster, Installer, Launcher und
+# WebBrowser-Steuerelemente). Neue Räume bekommen ihn von wineboot; bestehende hier.
+GECKO_DIR="$RUNTIME/wine-build/share/wine/gecko"
+for pair in "x86_64:system32" "x86:syswow64"; do
+    arch="${pair%%:*}" sys="$WINEPREFIX/drive_c/windows/${pair#*:}"
+    msi="$(ls "$GECKO_DIR"/wine-gecko-*-"$arch".msi 2>/dev/null | tail -1)"
+    [ -n "$msi" ] && [ -d "$sys" ] || continue
+    version="$(basename "$msi" | sed -E 's/^wine-gecko-(.*)-'"$arch"'\.msi$/\1/')"
+    [ -d "$sys/gecko/$version" ] && continue
+    echo "==> Installiere Wine Gecko $version ($arch)…"
+    # msiexec braucht einen Windows-Pfad; Z: ist die Mac-Wurzel (ohne winepath, keine Pipe zu Wine).
+    run_logged "$BIN/virtual" msiexec /i "Z:${msi//\//\\}" /qn || echo "    Hinweis: Wine Gecko ($arch) ließ sich nicht installieren."
+done
+wait_server 30
+
 # Module, die eine neuere Runtime mitbringt (winegstreamer für Video), legt Wine nur
 # beim Anlegen eines Raums nach system32. In bestehende Räume nur die fehlenden
 # übernehmen – vorhandene Dateien (auch native wie .NET) bleiben unberührt –

@@ -27,6 +27,10 @@ export WINEDEBUG="${WINEDEBUG:--all}" MVK_CONFIG_LOG_LEVEL=0
 
 [ -x "$BIN/virtual" ] || { echo "Keine Runtime unter $BIN – zuerst Runtime bauen."; exit 1; }
 [ -d "$WIN/system32" ] || { echo "Raum nicht eingerichtet: $WIN/system32 fehlt."; exit 1; }
+# Werkzeuge der Engine (cabextract) vor allem anderen; auf frischen Macs gibt es kein Homebrew.
+export PATH="$RUNTIME/tools/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
+# Vor dem Entfernen von Wine Mono prüfen, sonst bliebe der Raum ohne .NET zurück.
+command -v cabextract >/dev/null || { echo "cabextract fehlt in der Engine ($RUNTIME/tools/bin)."; exit 1; }
 
 fail() { echo "==> FEHLER: $*"; exit 1; }
 
@@ -170,7 +174,7 @@ CAB="$EXTRACT/x64-Windows10.0-KB4486153-x64.cab"
 [ -f "$CAB" ] || fail "Windows-10-Paket nicht im Installer gefunden."
 cabextract -q -d "$EXTRACT/cab" -F 'msil_system.runtime.windowsruntime*' "$CAB" >/dev/null 2>&1 \
     || (cd "$EXTRACT" && mkdir -p cab && cd cab && "${SEVENZ:-false}" x -y "$CAB" 'msil_system.runtime.windowsruntime*' >/dev/null) \
-    || fail "cabextract oder 7-Zip fehlt (brew install cabextract)."
+    || fail "Das Windows-10-Paket ließ sich nicht entpacken."
 for name in System.Runtime.WindowsRuntime System.Runtime.WindowsRuntime.UI.Xaml; do
     lower="$(echo "$name" | tr 'A-Z' 'a-z')"
     src="$(find "$EXTRACT/cab" -path "*msil_${lower}_b77a5c561934e089_*" -name "$lower.dll" | head -1)"

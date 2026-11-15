@@ -90,6 +90,7 @@ disable_graphics() {
 }
 
 WANT_DX12=0
+EXPLICIT_D3DMETAL=0
 # Ohne Angabe die zuletzt für diesen Raum gewählte Variante (bleibt bei Engine-Updates)
 BACKEND="$(cat "$WINEPREFIX/.virtual/graphics-backend" 2>/dev/null || echo dxvk)"
 case "$BACKEND" in dxmt|dxvk|d3dmetal) ;; *) BACKEND=dxvk ;; esac
@@ -100,7 +101,7 @@ for arg in "$@"; do
         --dx12)    WANT_DX12=1 ;;
         --dxvk)    BACKEND=dxvk ;;
         --dxmt)    BACKEND=dxmt ;;
-        --d3dmetal) BACKEND=d3dmetal ;;
+        --d3dmetal) BACKEND=d3dmetal; EXPLICIT_D3DMETAL=1 ;;
         *)         usage; exit 1 ;;
     esac
 done
@@ -182,7 +183,9 @@ install_dlls() { # $1 entpackter Ordner, $2 Name des 32-Bit-Ordners, dann DLL-Na
 
 mkdir -p "$THIRD"
 for pkg in dxvk.tar.gz dxmt.tar.gz; do
-    if [ "$ASSETS" != "$ROOT" ] && [ -s "$ASSETS/thirdparty/graphics/$pkg" ] && [ ! -s "$THIRD/$pkg" ]; then
+    if [ "$ASSETS" != "$ROOT" ] && [ -s "$ASSETS/thirdparty/graphics/$pkg" ] \
+       && ! cmp -s "$ASSETS/thirdparty/graphics/$pkg" "$THIRD/$pkg"; then
+        # Auch nach Engine-Updates: immer die Pakete der aktuellen Engine (DXMT gehört zu ihrer winemetal.so).
         cp "$ASSETS/thirdparty/graphics/$pkg" "$THIRD/$pkg"
     fi
 done
@@ -227,8 +230,10 @@ GAMES_ENGINE="${VIRTUAL_GAMES_ENGINE:-$HOME/Library/Application Support/Virtual/
 if [ "$BACKEND" = d3dmetal ]; then
     D3DM="$D3DMETAL_ROOT/$D3DMETAL_VERSION"
     if [ ! -f "$D3DM/wine/x86_64-windows/d3d11.dll" ] || [ ! -e "$D3DM/external/D3DMetal.framework" ]; then
+        [ "$EXPLICIT_D3DMETAL" = 1 ] && { echo "==> FEHLER: Apples D3DMetal ist nicht importiert ($D3DM). In Virtual: Grafik → „Apple D3DMetal einrichten…“."; exit 3; }
         echo "==> D3DMetal $D3DMETAL_VERSION fehlt ($D3DM) – nehme DXVK."; BACKEND=dxvk
     elif [ ! -x "$GAMES_ENGINE/runtime/bin/virtual" ]; then
+        [ "$EXPLICIT_D3DMETAL" = 1 ] && { echo "==> FEHLER: Die Spiele-Engine für D3DMetal fehlt ($GAMES_ENGINE). Virtual legt sie beim Umstellen an."; exit 4; }
         echo "==> D3DMetal-Engine fehlt ($GAMES_ENGINE) – nehme DXVK."; BACKEND=dxvk
     else
         # Apples Unix-Teile (d3d11.so …) sind Links auf libd3dshared.dylib und suchen
@@ -244,6 +249,16 @@ if [ "$BACKEND" = d3dmetal ]; then
     fi
 fi
 
+MACOS_MAJOR="$(sw_vers -productVersion 2>/dev/null | cut -d. -f1)"
+if [ "$BACKEND" = dxmt ] && [ "${MACOS_MAJOR:-0}" -lt 15 ]; then
+    echo "==> DXMT braucht macOS 15 – nehme DXVK."
+    BACKEND=dxvk
+fi
+if [ "$BACKEND" = d3dmetal ] && [ "${MACOS_MAJOR:-0}" -lt 14 ]; then
+    [ "$EXPLICIT_D3DMETAL" = 1 ] && { echo "==> FEHLER: Apples D3DMetal braucht macOS 14 oder neuer."; exit 3; }
+    echo "==> D3DMetal braucht macOS 14 – nehme DXVK."
+    BACKEND=dxvk
+fi
 if [ "$BACKEND" = dxmt ] && [ ! -f "$WINE_BIN/../lib/wine/x86_64-unix/winemetal.so" ]; then
     echo "==> DXMT-Brücke fehlt in der Runtime – nehme DXVK."
     BACKEND=dxvk
@@ -327,7 +342,9 @@ echo " Grafik-Runtime eingerichtet ($NAME)."
 echo "   DLLs:      $SYS64 (+ syswow64)"
 echo "   Sicherung: $BACKUP"
 echo "   Env:       $WINEPREFIX/.virtual/graphics-env.sh"
-[ "$WANT_DX12" = 1 ] || echo "   DirectX 12 nicht eingerichtet (bei Bedarf: --dx12)"
+if [ "$BACKEND" = d3dmetal ]; then echo "   DirectX 12:  über D3DMetal"
+elif [ "$WANT_DX12" = 1 ]; then echo "   DirectX 12:  VKD3D-Proton"
+else echo "   DirectX 12:  Wine (vkd3d über MoltenVK)"; fi
 echo
 echo " Zurück auf WineD3D:  ./setup-graphics.sh --off"
 echo "============================================================"

@@ -24,7 +24,7 @@ fi
 rm -rf "$DIR/src"; mkdir -p "$DIR/src"
 tar -xzf "$PKG" -C "$DIR/src" --strip-components=1
 # Kein --host: configure soll seine x86_64-Testprogramme ausführen (läuft über Rosetta).
-( cd "$DIR/src" && ./configure CC="clang -arch x86_64" --enable-static --disable-shared --prefix="$DIR/install" >/dev/null \
+( cd "$DIR/src" && ./configure CC="clang -arch x86_64" ac_cv_func_fdclosedir=no --enable-static --disable-shared --prefix="$DIR/install" >/dev/null \
   && make -j"$(sysctl -n hw.ncpu)" >/dev/null && make install >/dev/null )
 # Nur die statische Bibliothek, damit der Wine-Server sie fest einbaut.
 rm -f "$DIR/install/lib/libinotify.la" "$DIR"/install/lib/libinotify*.dylib

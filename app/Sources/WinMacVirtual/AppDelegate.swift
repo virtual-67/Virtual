@@ -25,6 +25,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         urls.forEach { Handoff.shared.open($0) }
         // Schlanke App ohne Engine: erst die Engine anbieten, dann nach Updates suchen.
         EngineSetup.shared.checkOnLaunch()
+        GamesEngine.refreshIfNeeded()   // Spiele-Engine für D3DMetal nach Engine-Updates nachziehen
         Updater.shared.checkOnLaunch()
     }
 

@@ -188,6 +188,9 @@ final class Handoff {
         let name = url.lastPathComponent
         let ready = RoomStore.shared.rooms.filter(\.isReady)
 
+        // Apples Game Porting Toolkit aufs Dock-Symbol gezogen: D3DMetal übernehmen.
+        if D3DMetal.looksLikeToolkit(url) { D3DMetalSetup.shared.open(url); return }
+
         if Library.supportedExtensions.contains(ext) {
             let owner = RoomStore.shared.rooms.first { url.path.hasPrefix($0.driveC.path + "/") }
             guard let room = owner ?? chooseRoom(RoomStore.shared.rooms, message: "„\(name)“ starten in …"),

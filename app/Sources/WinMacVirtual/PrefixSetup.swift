@@ -102,6 +102,19 @@ final class PrefixSetup {
             completion(SetupError("Bitte zuerst die Programme in „\(room.name)“ beenden. Danach richtet Virtual den Raum beim Start automatisch ein."))
             return
         }
+        // Nach einem Engine-Update braucht ein D3DMetal-Raum zuerst die passende Spiele-Engine,
+        // sonst fiele setup-graphics.sh beim Einrichten auf DXVK zurück.
+        let backend = (try? String(contentsOf: room.prefixURL.appendingPathComponent(".virtual/graphics-backend"), encoding: .utf8))?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if backend == "d3dmetal", !GamesEngine.isCurrent, GamesEngine.expectedBase() != nil {
+            DispatchQueue.global(qos: .userInitiated).async {
+                let error = Result { try GamesEngine.build() }.failure
+                DispatchQueue.main.async {
+                    if let error { completion(error) } else { prepare(room, completion: completion) }
+                }
+            }
+            return
+        }
         PrefixSetup().run(room, completion: completion)
     }
 
@@ -139,6 +152,7 @@ final class PrefixSetup {
         env["WINMAC_ROOT"] = settings.root.path
         env["WINMAC_ASSETS_ROOT"] = settings.assetsRoot.path
         env["WINMAC_RUNTIME"] = settings.runtimePath.path
+        if env["VIRTUAL_D3DMETAL_VERSION"] == nil, let version = D3DMetal.activeVersion { env["VIRTUAL_D3DMETAL_VERSION"] = version }
         process.environment = env
 
         // Services inherit stdout. Reading a growing file avoids waiting for pipe EOF.
@@ -206,4 +220,8 @@ final class PrefixSetup {
         init(_ message: String) { self.message = message }
         var errorDescription: String? { message }
     }
+}
+
+private extension Result {
+    var failure: Failure? { if case .failure(let error) = self { return error }; return nil }
 }

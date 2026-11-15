@@ -37,13 +37,21 @@ git add VERSION
 git diff --cached --quiet || git commit -q -m "Version $VERSION"
 
 echo "==> App (ohne Engine)"
-WINMAC_APP_BUNDLE="$OUT/Virtual.app" ./build-app.sh
+WINMAC_REQUIRE_D3DMETAL=1 WINMAC_APP_BUNDLE="$OUT/Virtual.app" ./build-app.sh
 [ -f "$OUT/Virtual.app/Contents/Resources/program-runner.exe" ] || { echo "Windows-Helfer fehlen im Bundle."; exit 1; }
 ditto -c -k --keepParent "$OUT/Virtual.app" "$OUT/Virtual-$VERSION.zip"
 
 echo "==> Engine"
 scripts/package-engine.sh "$OUT/Engine"
 ENGINE_ID="$(cat "$OUT/Engine/engine-version")"
+# Die Spiele-ntdll der App muss genau zur ntdll dieser Engine gehören.
+PAIRS="$(cat "$OUT/Virtual.app/Contents/Resources/D3DMetal/pairs-with")"
+ENGINE_NTDLL="$(shasum -a 256 "$OUT/Engine/runtime/wine-build/lib/wine/x86_64-unix/ntdll.so" | awk '{print $1}')"
+[ "$PAIRS" = "$ENGINE_NTDLL" ] || { echo "Spiele-ntdll passt nicht zur Engine – scripts/build-d3dmetal-ntdll.sh ausführen."; exit 1; }
+# Apples D3DMetal darf nie mitgeliefert werden (Lizenz).
+if find "$OUT/Virtual.app" "$OUT/Engine" \( -name 'D3DMetal.framework' -o -name 'libd3dshared.dylib' -o -name 'nvngx-on-metalfx*' \) | grep -q .; then
+    echo "Apples D3DMetal liegt im Paket – darf nicht veröffentlicht werden."; exit 1
+fi
 
 echo "==> Prüfe das vollständige Bundle (App + Engine)"
 mkdir -p "$OUT/full"
