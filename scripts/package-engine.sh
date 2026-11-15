@@ -7,6 +7,13 @@ DEST="${1:?Destination Engine directory required}"
 [ "$(basename "$DEST")" = Engine ] || { echo "Destination must be named Engine." >&2; exit 1; }
 RUNTIME="${WINMAC_RUNTIME:-$ROOT/runtime}"
 [ -x "$RUNTIME/wine-build/bin/wine" ] || { echo "A source-built Wine engine is required for releases." >&2; exit 1; }
+# A build-only Wine run leaves the installed runtime unchanged. Check the driver
+# being packaged, since the old foreground path can shut down kiosk desktops.
+MAC_DRIVER="$RUNTIME/wine-build/lib/wine/x86_64-unix/winemac.so"
+nm -u "$MAC_DRIVER" | awk '$NF == "_NtUserSetForegroundWindow" { found = 1 } END { exit !found }' || {
+    echo "The installed Mac driver lacks the foreground-clearing API. Rebuild and install Wine before packaging (without WINMAC_BUILD_ONLY=1)." >&2
+    exit 1
+}
 [ -f "$RUNTIME/wine-build/share/wine/mono/wine-mono-10.4.1/support/winemono-support.msi" ] || {
     echo "Wine Mono is missing; run scripts/setup-managed-runtime.sh first." >&2; exit 1;
 }
