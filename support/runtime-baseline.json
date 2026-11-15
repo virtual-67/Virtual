@@ -1,0 +1,29 @@
+{
+  "revision": 1,
+  "windows_version": "win10",
+  "native_dotnet48": true,
+  "prerequisites": ["7zip", "dotnet35sp1"],
+  "components": [
+    "vcrun2005", "vcrun2008", "vcrun2010", "vcrun2012", "vcrun2013", "vcrun2026",
+    "mfc42", "vb6run", "d3dcompiler_43", "d3dcompiler_47", "d3dx9", "d3dx10",
+    "d3dx10_43", "d3dx11_42", "d3dx11_43", "physx", "msxml4", "msxml6", "openal", "xna40",
+    "dotnetdesktop6-x86", "dotnetdesktop6-x64",
+    "dotnetdesktop7-x86", "dotnetdesktop7-x64",
+    "dotnetdesktop8-x86", "dotnetdesktop8-x64",
+    "dotnetdesktop9-x86", "dotnetdesktop9-x64",
+    "dotnetdesktop10-x86", "dotnetdesktop10-x64", "webview2"
+  ],
+  "required_files": [
+    "windows/system32/vcruntime140.dll",
+    "windows/syswow64/vcruntime140.dll",
+    "windows/system32/d3dcompiler_47.dll",
+    "windows/syswow64/d3dcompiler_47.dll",
+    "windows/system32/WinMetadata/Windows.winmd",
+    "windows/syswow64/WinMetadata/Windows.winmd",
+    "windows/Microsoft.NET/Framework/v4.0.30319/clr.dll",
+    "windows/Microsoft.NET/Framework/v2.0.50727/mscorwks.dll",
+    "windows/Microsoft.NET/Framework64/v4.0.30319/clr.dll",
+    "windows/Microsoft.NET/Framework/v4.0.30319/System.Runtime.WindowsRuntime.dll",
+    "windows/Microsoft.NET/Framework64/v4.0.30319/System.Runtime.WindowsRuntime.dll"
+  ]
+}

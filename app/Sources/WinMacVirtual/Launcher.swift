@@ -346,9 +346,9 @@ final class Launcher {
 
     private func repairOrReport(_ status: Int32, program: Program) {
         let output = recentLogs[program.id].map(Self.logTail) ?? ""
-        let missing = LaunchDiagnostics.missingComponents(output: output).filter {
-            !FileManager.default.fileExists(atPath: program.room.prefixURL.appendingPathComponent(".virtual/components/\($0)").path)
-        }
+        // An old component marker cannot prove that its DLLs still exist. A
+        // recognized missing runtime gets one repair of the complete baseline.
+        let missing = LaunchDiagnostics.missingComponents(output: output)
         guard !missing.isEmpty, repaired.insert(program.id).inserted else {
             reportExit(status, id: program.id, title: program.name, program: program)
             return

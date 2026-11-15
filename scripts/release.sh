@@ -39,7 +39,6 @@ git diff --cached --quiet || git commit -q -m "Version $VERSION"
 echo "==> App (ohne Engine)"
 WINMAC_REQUIRE_D3DMETAL=1 WINMAC_APP_BUNDLE="$OUT/Virtual.app" ./build-app.sh
 [ -f "$OUT/Virtual.app/Contents/Resources/program-runner.exe" ] || { echo "Windows-Helfer fehlen im Bundle."; exit 1; }
-ditto -c -k --keepParent "$OUT/Virtual.app" "$OUT/Virtual-$VERSION.zip"
 
 echo "==> Engine"
 scripts/package-engine.sh "$OUT/Engine"
@@ -58,6 +57,7 @@ mkdir -p "$OUT/full"
 cp -cR "$OUT/Virtual.app" "$OUT/full/Virtual.app"
 cp -cR "$OUT/Engine" "$OUT/full/Virtual.app/Contents/Resources/Engine"
 codesign --force --deep --sign - "$OUT/full/Virtual.app" >/dev/null
+ditto -c -k --keepParent "$OUT/full/Virtual.app" "$OUT/Virtual-$VERSION.zip"
 python3 scripts/check-bundle.py "$OUT/full/Virtual.app" --receipt "$OUT/Virtual.verified.json"
 
 ASSETS=("$OUT/Virtual-$VERSION.zip" "$OUT/engine.json" "$OUT/Virtual.verified.json" "$OUT/Virtual.verified.log")

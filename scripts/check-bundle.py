@@ -23,6 +23,9 @@ REQUIRED = (
     'Contents/Resources/Engine/engine-version',
     'Contents/Resources/Engine/support/components.lock.json',
     'Contents/Resources/Engine/scripts/init-prefix.sh',
+    'Contents/Resources/Engine/scripts/prepare-room.py',
+    'Contents/Resources/Engine/scripts/setup-webview2.sh',
+    'Contents/Resources/Engine/support/runtime-baseline.json',
     'Contents/Resources/Engine/runtime/bin/virtual',
     'Contents/Resources/Engine/runtime/wine-build/bin/wine',
 )

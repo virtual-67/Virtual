@@ -28,16 +28,15 @@ display refresh (120 Hz here) and of inactive ones to 240 Hz.
 
 --- a/dlls/winemac.drv/window.c
 +++ b/dlls/winemac.drv/window.c
-@@ -27,6 +27,9 @@
+@@ -27,5 +27,8 @@
  
  #include "config.h"
  
 +#include <stdio.h>
 +#include <stdlib.h>
 +#include <string.h>
- #include <IOKit/pwr_mgt/IOPMLib.h>
- #define GetCurrentThread Mac_GetCurrentThread
- #define LoadResource Mac_LoadResource
+ #include <fcntl.h>
+ #include <unistd.h>
 @@ -1886,9 +1889,101 @@
  
      TRACE("win %p/%p rejecting focus\n", hwnd, event->window);
@@ -154,7 +153,7 @@ display refresh (120 Hz here) and of inactive ones to 240 Hz.
 +        }
          send_message(hwnd, WM_CANCELMODE, 0, 0);
          if (hwnd == NtUserGetForegroundWindow())
-             NtUserSetForegroundWindowInternal(NtUserGetDesktopWindow());
+             NtUserSetForegroundWindow(NtUserGetDesktopWindow());
 @@ -1918,6 +2021,11 @@
  {
      TRACE("\n");

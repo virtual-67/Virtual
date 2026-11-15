@@ -18,7 +18,13 @@ final class EngineSetup {
     }
 
     func checkOnLaunch() {
-        guard !Settings.shared.runtimeIsInstalled, canDownload else { return }
+        if Settings.shared.runtimeIsInstalled {
+            ensureRosetta { ready in
+                if ready { PrefixSetup.prepareAllRooms() }
+            }
+            return
+        }
+        guard canDownload else { return }
         offer()
     }
 
@@ -72,6 +78,8 @@ final class EngineSetup {
                 NotificationCenter.default.post(name: EngineStore.didChange, object: nil)
                 if case .failure(let error) = result {
                     Self.show("Windows-Engine nicht installiert", error.localizedDescription)
+                } else {
+                    PrefixSetup.prepareAllRooms()
                 }
             }
         }

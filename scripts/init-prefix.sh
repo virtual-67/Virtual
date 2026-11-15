@@ -17,6 +17,15 @@ BIN="$RUNTIME/bin"
 
 [ -x "$BIN/virtual" ] || { echo "Keine Runtime unter $BIN – zuerst Runtime bauen."; exit 1; }
 
+# One common system profile, including for existing rooms. The internal pass is
+# used only while building/migrating that profile and cannot select capabilities.
+if [ "${VIRTUAL_BASE_INTERNAL:-0}" != 1 ]; then
+    PY="$RUNTIME/sspi/python/bin/python3"
+    [ -x "$PY" ] || PY="$RUNTIME/sspi/venv/bin/python"
+    [ -x "$PY" ] || { echo "Python-Unterstützung fehlt in der Windows-Engine." >&2; exit 1; }
+    exec "$PY" -I "$ASSETS/scripts/prepare-room.py"
+fi
+
 fail() { echo "==> FEHLER: $*"; exit 1; }
 
 # Wine-Ausgabe eingerückt zeigen – über eine Datei, nicht über eine Pipe: Von Wine
@@ -249,7 +258,7 @@ fi
 # der Raum bei WineD3D.
 if { [ -s "$ASSETS/thirdparty/graphics/dxmt.tar.gz" ] || [ -s "$ASSETS/thirdparty/graphics/dxvk.tar.gz" ]; } && [ -f "$ASSETS/setup-graphics.sh" ]; then
     echo "==> Richte DirectX 10/11 ein…"
-    run_logged /bin/bash "$ASSETS/setup-graphics.sh" || fail "Grafikunterstützung konnte nicht eingerichtet werden. Bitte die Einrichtung erneut starten."
+    run_logged /bin/bash "$ASSETS/setup-graphics.sh" "--${VIRTUAL_COMMON_GRAPHICS_BACKEND:-dxvk}" || fail "Grafikunterstützung konnte nicht eingerichtet werden."
 else
     echo "==> Grafikpakete nicht geladen – übersprungen."
     echo "    (Einmal ./setup-graphics.sh ausführen, dann bekommen neue Räume DXMT/DXVK.)"

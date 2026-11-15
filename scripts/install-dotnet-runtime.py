@@ -41,14 +41,34 @@ def install(component):
     installed = prefix / "drive_c" / program_files / "dotnet" / "shared" / framework
     # Existing compatible installations are preserved, including user-installed ones.
     def compatible(path):
-        return path.is_dir() and re.fullmatch(r"\d+\.\d+\.\d+", path.name) and path.name.startswith(major + ".0.") and tuple(map(int, path.name.split("."))) >= minimum
-    if installed.is_dir() and any(compatible(p) for p in installed.iterdir()):
-        print(f"==> {framework} {major}.0 ({arch}) ist vorhanden.", flush=True)
-        return
-    metadata = json.loads(curl(f"https://builds.dotnet.microsoft.com/dotnet/release-metadata/{major}.0/releases.json"))
+        return (path.is_dir() and re.fullmatch(r"\d+\.\d+\.\d+", path.name)
+                and path.name.startswith(major + ".0.") and tuple(map(int, path.name.split("."))) >= minimum
+                and (metadata_root is None or path.name == release[package]['version']))
+    # Freeze the channel metadata for the common engine base. New and existing
+    # rooms then select the same patch versions, even when Microsoft publishes
+    # another release while those rooms are being migrated.
+    metadata_root = os.environ.get('VIRTUAL_BASELINE_METADATA')
+    metadata_path = Path(metadata_root) / f'dotnet-{major}.json' if metadata_root else None
+    if metadata_path is not None and metadata_path.is_file():
+        metadata = json.loads(metadata_path.read_bytes())
+    else:
+        raw = curl(f"https://builds.dotnet.microsoft.com/dotnet/release-metadata/{major}.0/releases.json")
+        metadata = json.loads(raw)
+        if metadata_path is not None:
+            metadata_path.parent.mkdir(parents=True, exist_ok=True)
+            handle, name = tempfile.mkstemp(prefix=metadata_path.name + '.', dir=metadata_path.parent)
+            try:
+                with os.fdopen(handle, 'wb') as stream:
+                    stream.write(raw)
+                Path(name).replace(metadata_path)
+            finally:
+                Path(name).unlink(missing_ok=True)
     release = next(r for r in metadata["releases"] if package in r)
     if tuple(map(int, release[package]["version"].split("."))) < minimum:
         raise RuntimeError("Die vom Programm benötigte .NET-Version ist in diesem Kanal noch nicht verfügbar")
+    if installed.is_dir() and any(compatible(p) for p in installed.iterdir()):
+        print(f"==> {framework} {release[package]['version']} ({arch}) ist vorhanden.", flush=True)
+        return
     asset = next(f for f in release[package]["files"] if f["rid"] == "win-" + arch and f["name"].endswith(".exe"))
     digest = asset["hash"].lower()
     if not re.fullmatch(r"[0-9a-f]{128}", digest):

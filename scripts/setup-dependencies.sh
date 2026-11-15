@@ -15,7 +15,7 @@ export WINEDEBUG=-all
 mkdir -p "$W_CACHE" "$WINEPREFIX/.virtual/components"
 for component in "$@"; do
     case "$component" in
-        vcrun2005|vcrun2008|vcrun2010|vcrun2012|vcrun2013|vcrun2026|mfc42|vb6run) ;;
+        7zip|dotnet35sp1|webview2|vcrun2005|vcrun2008|vcrun2010|vcrun2012|vcrun2013|vcrun2026|mfc42|vb6run) ;;
         d3dcompiler_43|d3dcompiler_47|d3dx9|d3dx10|d3dx10_43|d3dx11_42|d3dx11_43|physx|msxml4|msxml6|openal|xna40) ;;
         dotnet*)
             [[ "$component" =~ ^dotnet(desktop)?(6|7|8|9|10)-(x86|x64)(@[0-9]+\.[0-9]+\.[0-9]+)?$ ]] || exit 1
@@ -26,6 +26,12 @@ for component in "$@"; do
     [ ! -f "$MARKER" ] || continue
     echo "==> Richte Windows-Komponente ein: $component"
     case "$component" in
+        dotnet35sp1)
+            /bin/sh "$RUNTIME/tools/winetricks" --unattended dotnet35sp1
+            ;;
+        webview2)
+            /bin/bash "$ASSETS/scripts/setup-webview2.sh"
+            ;;
         dotnet*)
             PY="$RUNTIME/sspi/python/bin/python3"
             [ -x "$PY" ] || PY="$RUNTIME/sspi/venv/bin/python"

@@ -40,19 +40,28 @@ English translation.
 Intel. DXMT needs macOS 15; Apple's D3DMetal needs Apple silicon and macOS 14.
 
 For users: download `Virtual-<version>.zip` from the latest release, move
-`Virtual.app` to Applications and open it. On first launch Virtual offers to
-download its engine (Wine engine, Wine Mono, DXVK, setup scripts and the local
-authentication helper, about 680 MB) from the same release, verifies it and keeps
-it in `~/Library/Application Support/Virtual/Engine`; on Apple silicon it first
-makes sure Rosetta is installed. No checkout, Homebrew, Python, terminal commands
+`Virtual.app` to Applications and open it. New release archives include their
+Windows engine. Older slim installations can download the engine from the same
+release and keep it in `~/Library/Application Support/Virtual/Engine`. Apple
+silicon requires Rosetta. No checkout, Homebrew, Python, terminal commands
 or agent is needed (`Virtual.app/Contents/MacOS/Virtual --install-engine` does the
 same from a terminal). User data stays in `~/WinMac_Virtual`; the engine is
 separate from rooms and installed apps, and updates download it only when it
 changed.
 
-Before a program or installer starts, Virtual prepares its room automatically.
-Existing rooms receive setup updates once per engine version. Concurrent starts
-share one setup job; an unsuccessful setup is reported and can be retried.
+Rooms separate programs and user data; they do not select Windows capabilities.
+`support/runtime-baseline.json` defines the same system support for every room:
+native .NET Framework 3.5/4.8 with WinRT, .NET Desktop 6–10 in x86/x64, the
+supported Visual C++ and DirectX helper runtimes, WebView2, XML, OpenAL, PhysX and
+XNA. Virtual prepares a clean local base once and copies it into new rooms.
+The first common preparation automatically downloads Microsoft and other vendor
+installers; the release does not contain a preinstalled Microsoft Windows image.
+Existing rooms are migrated to the same baseline on app launch and after engine
+updates, with their programs and files preserved. Migration replaces generated
+room-specific graphics profiles and managed runtime overrides. Live rooms wait
+until their running programs finish. No component or Windows-version selection
+is exposed in the normal interface. Concurrent starts share preparation; failed
+preparation never produces a ready marker and can be retried.
 EXE, MSI and LNK imports share this launch path, including Finder's Open With.
 Portable applications retain their working directory and must keep their complete
 folder. Installers are tracked with their child processes, and newly installed
@@ -125,12 +134,12 @@ Launcher regression tests (requires full Xcode for XCTest):
 cd app && swift test
 ```
 
-Compatibility additions include automatic inspection of EXE/DLL imports and .NET
-runtime configuration, shared component setup before queued launches, and one
-automatic repair/retry for recognized missing runtime DLLs. Unknown failures are
-reported instead of repeatedly relaunching the app. Winetricks handles the pinned
-legacy recipes; current .NET runtime installers come from Microsoft's verified
-release metadata. Native .NET 4.8 is selected for detected classic WPF/WinRT apps.
+Every executable uses the complete common baseline before it starts. Dependency
+inspection supplies diagnostics rather than choosing a room's feature set. One
+automatic repair/retry restores that entire baseline for recognized missing
+runtime DLLs. Unknown failures are reported instead of repeatedly relaunching the
+app. Winetricks supplies the legacy recipes; .NET channel metadata is frozen for
+the common base, so room migrations select the same Microsoft patch releases.
 
 Direct2D can resolve nested passthrough effect images to real bitmap rendering,
 with DPI/unit-aware local bounds, transformed world bounds, clipping and target
@@ -148,7 +157,8 @@ claim that the active GPU can execute every reflected shader.
 GStreamer supports media decoding; the runtime tests include an actual H.264 frame
 decoded to RGB32. A keyboard regression checks Mac layout/user-locale handling,
 and asynchronous directory notifications are tested through the kqueue bridge.
-Choose per-room DXVK or experimental DXMT in the room's **… → Grafik** menu.
+Graphics policy is shared by every room: DXVK by default, or the globally
+available imported D3DMetal on supported machines. There is no per-room switch.
 Component download/setup output is visible in the selected program's log.
 
 To build the complete app locally without publishing:
@@ -168,7 +178,7 @@ Windows processes must restart to load a changed Mac driver.
 The native sidebar groups programs by **room** (an independent Wine prefix with its
 own C: drive and Windows registry). **Standard** keeps the existing `prefix/`,
 including previously added programs. Use **+ → Neuer Raum…** (New room), select it,
-and click **Jetzt einrichten** (Set up now); setup progress appears live. Additional
+and Virtual automatically applies the common Windows base. Additional
 rooms live under `rooms/`, and their metadata is saved in `rooms.json`.
 
 A room's page shows its state (ready, running, not set up), its apps as tiles with a
@@ -311,12 +321,9 @@ support. A modern **.NET Desktop Runtime** (such as .NET 8) is a separate produc
 and does not replace the .NET Framework 4.8 dependency of older applications.
 Compatibility still depends on each application's Windows APIs.
 
-For applications requiring native .NET Framework 4.8 and WinRT (such as the Windows
-SEB client), use the room's **.NET Framework 4.8** tile. It stops the room's Windows
-programs, replaces Wine Mono in that room, downloads verified Microsoft installers
-and Windows SDK metadata, and installs the native WinRT bridge. Installation takes
-several minutes. Other rooms keep their current managed runtime. Command-line:
-`WINEPREFIX=/path/to/prefix scripts/setup-dotnet48.sh win10`.
+Native .NET Framework 4.8 and the WinRT bridge belong to the shared baseline and
+are supplied to every room automatically. There is no separate installation tile
+and no opt-in room profile. Preparation may take several minutes the first time.
 
 This adds API compatibility. Exam deployment still depends on the school's SEB
 configuration and supported platforms; Virtual does not alter SEB or its checks.
@@ -343,7 +350,7 @@ Publish a new version (requires the GitHub CLI `gh`):
 
 ## Graphics (3D)
 
-In the app: a room's **…** menu → **Grafik** picks the backend per room.
+The app applies its common graphics policy to every room automatically.
 
 ### Apple D3DMetal (DirectX 11/12 games, recommended on Apple silicon)
 
@@ -375,7 +382,7 @@ refreshes it after engine updates, never while a game runs from it.
 ```
 - **DXMT** (3Shain/dxmt v0.80, `scripts/install-dxmt-runtime.sh`) is faster and reports the
   real GPU, but aborts on D3D11 functions it does not implement yet (e.g.
-  `SwapDeviceContextState`), so DXVK stays the default. The choice is stored per room.
+  `SwapDeviceContextState`), so DXVK stays the common default.
 - Without either, Wine's own `d3d12` (vkd3d over MoltenVK) already handles basic
   DirectX 12 (device, swap chain, present).
 - Path: DirectX → DXVK/VKD3D → Vulkan → **MoltenVK** → Metal. MoltenVK comes from

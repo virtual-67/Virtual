@@ -1,0 +1,171 @@
+Subject: [PATCH] Restore native windows after automatic input-desktop changes
+
+The server can restore a previous input desktop when the current desktop is
+removed after its last process exits. That path never calls NtUserSwitchDesktop,
+so Virtual's distributed Cocoa notification left surviving windows hidden.
+
+Notify top-level window owners from the server's actual transition, including
+hidden/unlinked windows. Each client reads the current input desktop when it
+handles the notification; no queued desktop-name snapshot is trusted. Apply the
+result within that process and refresh every native window when the name changes.
+The server still chooses the active desktop and inactive desktops remain hidden.
+
+Reproduced with a synthetic desktop process, no application-specific checks.
+---
+diff --git a/include/ntuser.h b/include/ntuser.h
+--- a/include/ntuser.h
++++ b/include/ntuser.h
+@@ -660,6 +660,7 @@
+     WM_WINE_TRACKMOUSEEVENT,
+     WM_WINE_SETPIXELFORMAT,
+     WM_WINE_FLUSHSHMSURFACE, /* CX HACK 23950 */
++    WM_WINE_INPUT_DESKTOP_CHANGED,
+     WM_WINE_FIRST_DRIVER_MSG = 0x80001000,  /* range of messages reserved for the USER driver */
+     WM_WINE_CLIPCURSOR = 0x80001ff0, /* internal driver notification messages */
+     WM_WINE_SETCURSOR,
+diff --git a/server/user.h b/server/user.h
+--- a/server/user.h
++++ b/server/user.h
+@@ -171,6 +171,7 @@
+ extern void get_virtual_screen_rect( struct desktop *desktop, struct rectangle *rect, int is_raw );
+ extern void post_desktop_message( struct desktop *desktop, unsigned int message,
+                                   lparam_t wparam, lparam_t lparam );
++extern void notify_desktop_windows( struct desktop *desktop, unsigned int message );
+ extern void free_window_handle( struct window *win );
+ extern void destroy_thread_windows( struct thread *thread );
+ extern int is_child_window( user_handle_t parent, user_handle_t child );
+diff --git a/server/window.c b/server/window.c
+--- a/server/window.c
++++ b/server/window.c
+@@ -613,6 +613,20 @@
+     if (win && win->thread) post_message( win->handle, message, wparam, lparam );
+ }
+ 
++/* Wake the owners of top-level windows, including windows not currently shown.
++ * Notify messages are dispatched even when an application filters posted messages. */
++void notify_desktop_windows( struct desktop *desktop, unsigned int message )
++{
++    struct window *top = desktop->top_window, *window;
++
++    if (!top) return;
++    if (top->thread) send_notify_message( top->handle, message, 0, 0 );
++    LIST_FOR_EACH_ENTRY( window, &top->children, struct window, entry )
++        if (window->thread) send_notify_message( window->handle, message, 0, 0 );
++    LIST_FOR_EACH_ENTRY( window, &top->unlinked, struct window, entry )
++        if (window->thread) send_notify_message( window->handle, message, 0, 0 );
++}
++
+ /* create a new window structure (note: the window is not linked in the window tree) */
+ static struct window *create_window( struct window *parent, struct window *owner, atom_t atom,
+                                      mod_handle_t class_instance, mod_handle_t instance )
+diff --git a/server/winstation.c b/server/winstation.c
+--- a/server/winstation.c
++++ b/server/winstation.c
+@@ -239,6 +239,7 @@
+ int set_input_desktop( struct winstation *winstation, struct desktop *new_desktop )
+ {
+     struct desktop *old_desktop = winstation->input_desktop;
++    struct desktop *desktop;
+     struct thread *thread;
+ 
+     if (!(winstation->flags & WSF_VISIBLE)) return 0;
+@@ -258,6 +259,12 @@
+         LIST_FOR_EACH_ENTRY( thread, &new_desktop->threads, struct thread, desktop_entry )
+             set_rawinput_process( thread->process, 1 );
+     }
++
++    /* This path also handles destruction of the active desktop, without a
++     * client calling SwitchDesktop. Let each driver read the current desktop
++     * rather than delivering a name which can become stale before dispatch. */
++    LIST_FOR_EACH_ENTRY( desktop, &winstation->desktops, struct desktop, entry )
++        notify_desktop_windows( desktop, WM_WINE_INPUT_DESKTOP_CHANGED );
+ 
+     return 1;
+ }
+diff --git a/dlls/win32u/message.c b/dlls/win32u/message.c
+--- a/dlls/win32u/message.c
++++ b/dlls/win32u/message.c
+@@ -2183,6 +2183,19 @@
+ {
+     switch(msg)
+     {
++    case WM_WINE_INPUT_DESKTOP_CHANGED:
++    {
++        WCHAR name[MAX_PATH];
++        HDESK desktop = NtUserOpenInputDesktop( 0, FALSE, DESKTOP_READOBJECTS );
++
++        if (desktop)
++        {
++            if (NtUserGetObjectInformation( desktop, UOI_NAME, name, sizeof(name), NULL ))
++                user_driver->pSwitchDesktop( name );
++            NtUserCloseDesktop( desktop );
++        }
++        return 0;
++    }
+     case WM_WINE_DESTROYWINDOW:
+         return destroy_window( hwnd );
+     case WM_WINE_SETWINDOWPOS:
+diff --git a/dlls/winemac.drv/cocoa_window.m b/dlls/winemac.drv/cocoa_window.m
+--- a/dlls/winemac.drv/cocoa_window.m
++++ b/dlls/winemac.drv/cocoa_window.m
+@@ -178,6 +178,10 @@
+     if (!name.length || [name isEqualToString:virtual_input_desktop]) return;
+     [virtual_input_desktop release];
+     virtual_input_desktop = [name copy];
++    for (NSWindow* window in [NSApp windows])
++        if ([window isKindOfClass:[WineWindow class]])
++            [(WineWindow*)window virtualUpdateDesktop];
++    [[WineApplicationController sharedController] adjustWindowLevels];
+ }
+ 
+ /* A program switched to a desktop of its own (kiosk and exam software does that). */
+@@ -3688,19 +3692,17 @@
+ /***********************************************************************
+  *              macdrv_switch_desktop
+  *
+- * Tells all Wine processes of this prefix (and this one) the new input desktop.
++ * Apply the input desktop read by this process. The server notifies all
++ * affected clients, including when it restores a desktop after an exit.
+  */
+ void macdrv_switch_desktop(const UniChar* name, size_t length)
+ {
+ @autoreleasepool
+ {
+-    const char* prefix = getenv("WINEPREFIX");
+-    NSDictionary* info = @{@"desktop": [NSString stringWithCharacters:name length:length],
+-                           @"prefix": prefix ? @(prefix) : @""};
+-    [[NSDistributedNotificationCenter defaultCenter] postNotificationName:@"com.oezdek.virtual.desktop"
+-                                                                   object:nil
+-                                                                 userInfo:info
+-                                                       deliverImmediately:YES];
++    NSString* input = [NSString stringWithCharacters:name length:length];
++    OnMainThreadAsync(^{
++        virtual_set_input_desktop(input);
++    });
+ }
+ }
+ 
+diff --git a/dlls/winemac.drv/cocoa_app.m b/dlls/winemac.drv/cocoa_app.m
+--- a/dlls/winemac.drv/cocoa_app.m
++++ b/dlls/winemac.drv/cocoa_app.m
+@@ -1984,20 +1984,6 @@
+             }];
+         }
+ 
+-        /* A program of this prefix switched the input desktop (SwitchDesktop). */
+-        [dnc addObserverForName:@"com.oezdek.virtual.desktop"
+-                         object:nil
+-                          queue:[NSOperationQueue mainQueue]
+-                     usingBlock:^(NSNotification *note){
+-            const char* prefix = getenv("WINEPREFIX");
+-            if (![note.userInfo[@"prefix"] isEqualToString:prefix ? @(prefix) : @""]) return;
+-            virtual_set_input_desktop(note.userInfo[@"desktop"]);
+-            for (NSWindow* window in [NSApp windows])
+-                if ([window isKindOfClass:[WineWindow class]])
+-                    [(WineWindow*)window virtualUpdateDesktop];
+-            [self adjustWindowLevels];
+-        }];
+-
+         [nc addObserverForName:NSWindowDidBecomeKeyNotification
+                         object:nil
+                          queue:nil

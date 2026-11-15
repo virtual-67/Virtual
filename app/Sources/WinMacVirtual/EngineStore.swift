@@ -44,7 +44,9 @@ enum EngineStore {
 
         let engine = work.appendingPathComponent("Engine", isDirectory: true)
         guard Updater.engineVersion(at: engine) == manifest.version,
-              fm.isExecutableFile(atPath: engine.appendingPathComponent("runtime/bin/virtual").path)
+              fm.isExecutableFile(atPath: engine.appendingPathComponent("runtime/bin/virtual").path),
+              fm.fileExists(atPath: engine.appendingPathComponent("support/runtime-baseline.json").path),
+              fm.fileExists(atPath: engine.appendingPathComponent("scripts/prepare-room.py").path)
         else { throw Updater.UpdateError.badEngine }
         if fm.fileExists(atPath: target.path) {
             _ = try fm.replaceItemAt(target, withItemAt: engine)

@@ -17,4 +17,6 @@ python3 scripts/test-window-levels.py
 if [ -z "${WINMAC_HOME:-}" ] && [ -x "$ROOT/build/Virtual.app/Contents/Resources/Engine/runtime/bin/virtual" ]; then
     export WINMAC_HOME="$ROOT/build/Virtual.app/Contents/Resources/Engine"
 fi
-exec /bin/bash "$ROOT/scripts/smoke-test.sh"
+/bin/bash "$ROOT/scripts/smoke-test.sh"
+python3 "$ROOT/scripts/test-desktop-lifecycle.py" \
+    --wine-bin "${WINMAC_HOME:-$ROOT}/runtime/wine-build/bin" --bits 64 32

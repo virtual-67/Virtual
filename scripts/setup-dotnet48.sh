@@ -230,4 +230,9 @@ release="$(wine_output reg query "$NDP\\Full" /v Release | tr -d '\r' | awk '/Re
     || fail "WinRT-Brücke fehlt."
 mkdir -p -m 700 "$WINEPREFIX/.virtual"   # der Anmelde-Helfer verlangt 0700
 echo "4.8 $((release))" > "$WINEPREFIX/.virtual/dotnet"
+# This is a real, verified CLR 4 installation. Tell recipes such as XNA that
+# their CLR 4 dependency is already satisfied instead of reinstalling .NET 4.0.
+for installed in dotnet40 dotnet48; do
+    grep -Fxq "$installed" "$WINEPREFIX/winetricks.log" 2>/dev/null || echo "$installed" >> "$WINEPREFIX/winetricks.log"
+done
 echo "==> Fertig: .NET Framework 4.8 (Release $((release))) mit WinRT-Unterstützung, Windows-Version $VERSION."

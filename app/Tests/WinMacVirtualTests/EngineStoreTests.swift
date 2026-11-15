@@ -17,13 +17,19 @@ final class EngineStoreTests: XCTestCase {
     }
 
     /// Engine-Zip wie aus release.sh und das passende engine.json (mit file://-Adresse).
-    private func release(version: String) throws -> Updater.EngineManifest {
+    private func release(version: String, includesBaseline: Bool = true) throws -> Updater.EngineManifest {
         let source = root.appendingPathComponent("Build-\(version)/Engine")
         try fm.createDirectory(at: source.appendingPathComponent("runtime/bin"), withIntermediateDirectories: true)
         try Data((version + "\n").utf8).write(to: source.appendingPathComponent("engine-version"))
         let virtual = source.appendingPathComponent("runtime/bin/virtual")
         try Data("#!/bin/sh\n".utf8).write(to: virtual)
         try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: virtual.path)
+        if includesBaseline {
+            try fm.createDirectory(at: source.appendingPathComponent("support"), withIntermediateDirectories: true)
+            try fm.createDirectory(at: source.appendingPathComponent("scripts"), withIntermediateDirectories: true)
+            try Data(#"{"revision":1}"#.utf8).write(to: source.appendingPathComponent("support/runtime-baseline.json"))
+            try Data("# preparation entry point\n".utf8).write(to: source.appendingPathComponent("scripts/prepare-room.py"))
+        }
         let zip = root.appendingPathComponent("Virtual-Engine-\(version).zip")
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
@@ -64,6 +70,11 @@ final class EngineStoreTests: XCTestCase {
         let built = try release(version: "built")
         let mislabeled = Updater.EngineManifest(version: "announced", url: built.url, size: built.size, sha256: built.sha256)
         XCTAssertThrowsError(try EngineStore.install(mislabeled))
+        XCTAssertNil(EngineStore.version)
+    }
+
+    func testEngineWithoutTheCommonRoomBaselineIsRejected() throws {
+        XCTAssertThrowsError(try EngineStore.install(try release(version: "incomplete", includesBaseline: false)))
         XCTAssertNil(EngineStore.version)
     }
 }

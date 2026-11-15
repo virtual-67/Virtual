@@ -33,11 +33,12 @@ mkdir -p "$STAGE/runtime" "$STAGE/scripts" "$STAGE/thirdparty/graphics"
 echo "==> Packe Wine, Mono und Grafikunterstützung…"
 ditto "$RUNTIME/wine-build" "$STAGE/runtime/wine-build"
 "$ROOT/scripts/write-runtime-wrappers.sh" "$STAGE/runtime"
-cp "$ROOT/scripts/init-prefix.sh" "$ROOT/scripts/setup-dotnet48.sh" "$ROOT/scripts/setup-dependencies.sh" "$ROOT/scripts/install-dotnet-runtime.py" "$STAGE/scripts/"
+cp "$ROOT/scripts/init-prefix.sh" "$ROOT/scripts/prepare-room.py" "$ROOT/scripts/setup-dotnet48.sh" "$ROOT/scripts/setup-webview2.sh" "$ROOT/scripts/setup-dependencies.sh" "$ROOT/scripts/install-dotnet-runtime.py" "$STAGE/scripts/"
 "$ROOT/scripts/setup-compatibility-tools.sh"
 ditto "$RUNTIME/tools" "$STAGE/runtime/tools"
 mkdir -p "$STAGE/support"
 cp "$ROOT/support/components.lock.json" "$STAGE/support/"
+cp "$ROOT/support/runtime-baseline.json" "$STAGE/support/"
 [ ! -f "$ROOT/support/THIRD_PARTY.md" ] || cp "$ROOT/support/THIRD_PARTY.md" "$STAGE/support/"
 [ ! -f "$RUNTIME/engine-source.json" ] || cp "$RUNTIME/engine-source.json" "$STAGE/engine-source.json"
 cp "$ROOT/setup-graphics.sh" "$STAGE/"
@@ -75,7 +76,7 @@ TOO_NEW="$(find "$STAGE/runtime" -type f \( -name '*.so' -o -name '*.dylib' -o -
 [ -z "$TOO_NEW" ] || { echo "Engine files need a newer macOS than $MACOS_MIN:" >&2; echo "$TOO_NEW" | head -20 >&2; exit 1; }
 
 # Content identity also changes when engine patches change without an app version bump.
-(cd "$STAGE" && find runtime scripts thirdparty setup-graphics.sh -type f -exec shasum -a 256 {} + | LC_ALL=C sort | shasum -a 256 | awk '{print $1}') > "$STAGE/engine-version"
+(cd "$STAGE" && find runtime scripts support thirdparty setup-graphics.sh -type f -exec shasum -a 256 {} + | LC_ALL=C sort | shasum -a 256 | awk '{print $1}') > "$STAGE/engine-version"
 rm -rf "$DEST"
 mv "$STAGE" "$DEST"
 echo "==> Engine enthalten: $DEST"

@@ -4,10 +4,10 @@ import AppKit
 /// waits for the same job instead of racing wineboot or changing DLLs underneath it.
 final class PrefixSetup {
     enum Task: Equatable {
-        case setup, dotnet48, components([String]), graphics(String)
+        case setup, repair, dotnet48, components([String]), graphics(String)
         var script: String {
             switch self {
-            case .setup: return "scripts/init-prefix.sh"
+            case .setup, .repair: return "scripts/init-prefix.sh"
             case .dotnet48: return "scripts/setup-dotnet48.sh"
             case .components: return "scripts/setup-dependencies.sh"
             case .graphics: return "setup-graphics.sh"
@@ -18,10 +18,19 @@ final class PrefixSetup {
     static let didFinish = Notification.Name("WinMacVirtual.prefix.didFinish")
     static let didChange = Notification.Name("WinMacVirtual.prefix.didChange")
     private static var active: [UUID: PrefixSetup] = [:]
-    private static var dependencyRequests: [UUID: [(program: Program, extra: [String], completion: (Error?) -> Void)]] = [:]
-    private static var dependencyScheduled: Set<UUID> = []
+    private static var waiting: [UUID: [(Error?) -> Void]] = [:]
+    private static var waitTimers: [UUID: Timer] = [:]
+    private static var gamesEngineCallbacks: [(Error?) -> Void] = []
     static var hasRunning: Bool { !active.isEmpty }
     static func current(in room: Room) -> PrefixSetup? { active[room.id] }
+
+    private static func roomHasUserProcesses(_ room: Room) -> Bool {
+        if Launcher.shared.hasRunningProcesses(in: room) { return true }
+        let prefix = Housekeeper.canonical(room.prefixPath)
+        let processes = Housekeeper.wineProcesses().filter { $0.prefix == prefix }
+        if processes.contains(where: \.isRunner) { return true }
+        return !Housekeeper.visiblePIDs(among: Set(processes.filter { !$0.isServer }.map(\.pid))).isEmpty
+    }
 
     private(set) var isRunning = false
     private var process: Process?
@@ -31,62 +40,65 @@ final class PrefixSetup {
     private(set) var task: Task = .setup
 
     static func isPrepared(_ room: Room) -> Bool {
-        room.isReady && (try? String(contentsOf: marker(in: room), encoding: .utf8)) == Settings.shared.preparationVersion
+        room.isReady && RuntimeBaseline.isInstalled(in: room)
+            && (try? String(contentsOf: marker(in: room), encoding: .utf8)) == Settings.shared.preparationVersion
     }
     private static func marker(in room: Room) -> URL { room.prefixURL.appendingPathComponent(".virtual/prepared-version") }
 
     static func prepare(_ program: Program, completion: @escaping (Error?) -> Void) {
-        prepare(program.room) { error in
-            if let error { completion(error); return }
-            prepareDependencies(program, completion: completion)
-        }
-    }
-
-    private static func prepareDependencies(_ program: Program, completion: @escaping (Error?) -> Void) {
-        let room = program.room
-        dependencyRequests[room.id, default: []].append((program, [], completion))
-        scheduleDependencies(room)
+        prepare(program.room, completion: completion)
     }
 
     static func repairDependencies(_ program: Program, components: [String], completion: @escaping (Error?) -> Void) {
-        dependencyRequests[program.room.id, default: []].append((program, components, completion))
-        scheduleDependencies(program.room)
-    }
-
-    private static func scheduleDependencies(_ room: Room) {
-        guard dependencyScheduled.insert(room.id).inserted else { return }
-        DispatchQueue.main.async {
-            dependencyScheduled.remove(room.id)
-            runDependencies(room)
-        }
-    }
-
-    private static func runDependencies(_ room: Room) {
-        guard let requests = dependencyRequests[room.id], !requests.isEmpty else { return }
+        let room = program.room
         if let job = active[room.id] {
-            job.completions.append { error in
-                if let error { finishDependencies(room, error: error) } else { scheduleDependencies(room) }
+            job.completions.append(completion)
+            return
+        }
+        guard !roomHasUserProcesses(room) else {
+            waitUntilIdle(room) { error in
+                if let error { completion(error) }
+                else { PrefixSetup().run(room, task: .repair, completion: completion) }
             }
             return
         }
-        let requirements = requests.map { ExecutableRequirements.inspect($0.program.url, in: room) }
-        let missing = Set(requirements.flatMap(\.components) + requests.flatMap(\.extra)).filter {
-            !FileManager.default.fileExists(atPath: room.prefixURL.appendingPathComponent(".virtual/components/\($0)").path)
-        }.sorted()
-        let nativeDotNet = requirements.contains(where: \.needsDotNet48) && !room.hasDotNet48
-        guard nativeDotNet || !missing.isEmpty else { finishDependencies(room, error: nil); return }
-        guard !Launcher.shared.hasRunningProcesses(in: room) else {
-            finishDependencies(room, error: SetupError("Bitte zuerst die anderen Programme in „\(room.name)“ beenden. Virtual installiert danach die benötigten Windows-Komponenten automatisch."))
-            return
-        }
-        PrefixSetup().run(room, task: nativeDotNet ? .dotnet48 : .components(missing)) { error in
-            if let error { finishDependencies(room, error: error) } else { scheduleDependencies(room) }
+        PrefixSetup().run(room, task: .repair, completion: completion)
+    }
+
+    static func prepareAllRooms() {
+        guard Settings.shared.runtimeIsInstalled, !Updater.shared.isInstalling else { return }
+        for room in RoomStore.shared.rooms {
+            prepare(room) { error in
+                if let error { NSLog("Virtual: gemeinsame Basis für %@: %@", room.name, error.localizedDescription) }
+            }
         }
     }
 
-    private static func finishDependencies(_ room: Room, error: Error?) {
-        let requests = dependencyRequests.removeValue(forKey: room.id) ?? []
-        requests.forEach { $0.completion(error) }
+    private static func waitUntilIdle(_ room: Room, completion: @escaping (Error?) -> Void) {
+        waiting[room.id, default: []].append(completion)
+        guard waitTimers[room.id] == nil else { return }
+        waitTimers[room.id] = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { timer in
+            guard !roomHasUserProcesses(room), !Updater.shared.isInstalling else { return }
+            timer.invalidate()
+            waitTimers[room.id] = nil
+            let callbacks = waiting.removeValue(forKey: room.id) ?? []
+            prepare(room) { error in callbacks.forEach { $0(error) } }
+        }
+    }
+
+    private static func prepareGamesEngineWhenIdle() {
+        guard !GamesEngine.isInUse, !Updater.shared.isInstalling else {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { prepareGamesEngineWhenIdle() }
+            return
+        }
+        DispatchQueue.global(qos: .userInitiated).async {
+            let error = Result { try GamesEngine.build() }.failure
+            DispatchQueue.main.async {
+                let callbacks = gamesEngineCallbacks
+                gamesEngineCallbacks.removeAll()
+                callbacks.forEach { $0(error) }
+            }
+        }
     }
 
     /// Main-thread API. Once per engine version, also migrates existing rooms.
@@ -98,21 +110,18 @@ final class PrefixSetup {
             return
         }
         if isPrepared(room) { completion(nil); return }
-        if Launcher.shared.hasRunningProcesses(in: room) {
-            completion(SetupError("Bitte zuerst die Programme in „\(room.name)“ beenden. Danach richtet Virtual den Raum beim Start automatisch ein."))
+        if roomHasUserProcesses(room) {
+            waitUntilIdle(room, completion: completion)
             return
         }
         // Nach einem Engine-Update braucht ein D3DMetal-Raum zuerst die passende Spiele-Engine,
         // sonst fiele setup-graphics.sh beim Einrichten auf DXVK zurück.
-        let backend = (try? String(contentsOf: room.prefixURL.appendingPathComponent(".virtual/graphics-backend"), encoding: .utf8))?
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        if backend == "d3dmetal", !GamesEngine.isCurrent, GamesEngine.expectedBase() != nil {
-            DispatchQueue.global(qos: .userInitiated).async {
-                let error = Result { try GamesEngine.build() }.failure
-                DispatchQueue.main.async {
-                    if let error { completion(error) } else { prepare(room, completion: completion) }
-                }
+        if RuntimeBaseline.graphicsBackend == "d3dmetal", !GamesEngine.isCurrent, GamesEngine.expectedBase() != nil {
+            gamesEngineCallbacks.append { error in
+                if let error { completion(error) } else { prepare(room, completion: completion) }
             }
+            guard gamesEngineCallbacks.count == 1 else { return }
+            prepareGamesEngineWhenIdle()
             return
         }
         PrefixSetup().run(room, completion: completion)
@@ -136,7 +145,8 @@ final class PrefixSetup {
             return
         }
         let script = settings.assetsRoot.appendingPathComponent(task.script)
-        guard settings.runtimeIsInstalled, FileManager.default.fileExists(atPath: script.path) else {
+        guard settings.runtimeIsInstalled, FileManager.default.fileExists(atPath: script.path),
+              FileManager.default.fileExists(atPath: RuntimeBaseline.manifestURL.path) else {
             finish(status: -1, error: SetupError("Die Windows-Engine fehlt oder ist unvollständig. Virtual lädt sie über „Engine laden“ auf der Raum-Seite."))
             return
         }
@@ -146,12 +156,14 @@ final class PrefixSetup {
         switch task {
         case .components(let components): process.arguments = [script.path] + components
         case .graphics(let backend): process.arguments = [script.path, "--" + backend]
-        default: process.arguments = [script.path, room.windowsVersion]
+        default: process.arguments = [script.path, RuntimeBaseline.windowsVersion]
         }
         var env = RoomStore.shared.environment(for: room)
         env["WINMAC_ROOT"] = settings.root.path
         env["WINMAC_ASSETS_ROOT"] = settings.assetsRoot.path
         env["WINMAC_RUNTIME"] = settings.runtimePath.path
+        env["VIRTUAL_COMMON_GRAPHICS_BACKEND"] = RuntimeBaseline.graphicsBackend
+        if task == .repair { env["VIRTUAL_REPAIR_BASELINE"] = "1" }
         if env["VIRTUAL_D3DMETAL_VERSION"] == nil, let version = D3DMetal.activeVersion { env["VIRTUAL_D3DMETAL_VERSION"] = version }
         process.environment = env
 
@@ -176,9 +188,13 @@ final class PrefixSetup {
                     var error: Error?
                     if proc.terminationStatus != 0 {
                         error = SetupError("Die Einrichtung von „\(room.name)“ ist fehlgeschlagen (Status \(proc.terminationStatus)).\n\n\(self.output.suffix(2000))\n\nProtokoll: \(log.path)")
-                    } else if task == .setup {
+                    } else if task == .setup || task == .repair {
                         do {
-                            guard room.isReady else { throw SetupError("Die Windows-Umgebung wurde nicht vollständig angelegt.") }
+                            guard room.isReady, RuntimeBaseline.isInstalled(in: room) else {
+                                throw SetupError("Die gemeinsame Windows-Unterstützung ist noch nicht vollständig eingerichtet.")
+                            }
+                            room.windowsVersion = RuntimeBaseline.windowsVersion
+                            RoomStore.shared.save()
                             let marker = Self.marker(in: room)
                             try FileManager.default.createDirectory(at: marker.deletingLastPathComponent(), withIntermediateDirectories: true)
                             try settings.preparationVersion.write(to: marker, atomically: true, encoding: .utf8)

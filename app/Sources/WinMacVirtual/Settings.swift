@@ -37,17 +37,13 @@ final class Settings {
         let paths = [assetsRoot.appendingPathComponent("scripts/init-prefix.sh"),
                      runtimePath.appendingPathComponent("wine-build/lib/wine/x86_64-unix/ntdll.so")]
         let dates = paths.map { ((try? $0.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate?.timeIntervalSince1970 ?? 0).description }
-        return "2|\(runtimePath.path)|\(engine ?? dates.joined(separator: "|"))"
+        return "3|\(RuntimeBaseline.revision)|\(RuntimeBaseline.graphicsBackend)|\(D3DMetal.activeVersion ?? "")|\(runtimePath.path)|\(engine ?? dates.joined(separator: "|"))"
     }
 
     /// Ordner mit den `virtual*`-Befehlen (erzeugt von build-wine.sh bzw. make-runtime-from-brew.sh).
     var runtimePath: URL {
         get {
             if let path = ProcessInfo.processInfo.environment["WINMAC_RUNTIME"] { return URL(fileURLWithPath: path) }
-            if let s = defaults.string(forKey: Key.runtimePath), !s.isEmpty {
-                let custom = URL(fileURLWithPath: (s as NSString).expandingTildeInPath)
-                if custom != root.appendingPathComponent("runtime") { return custom }
-            }
             return assetsRoot.appendingPathComponent("runtime")
         }
         set { defaults.set(newValue.path, forKey: Key.runtimePath) }

@@ -322,7 +322,7 @@ final class MainWindowController: NSWindowController, NSOutlineViewDataSource, N
         let busy = Launcher.shared.hasRunning(in: room)
         let runningApps = programs.filter { Launcher.shared.isRunning($0) }.count
         let runtime = Settings.shared.runtimeIsInstalled
-        let usable = room.isReady && !settingUp && runtime
+        let usable = !settingUp && runtime
 
         // Kopf: Name, Zustand und die wichtigsten Aktionen
         let title = NSTextField(labelWithString: room.name)
@@ -332,11 +332,10 @@ final class MainWindowController: NSWindowController, NSOutlineViewDataSource, N
         let pill: NSView
         if !runtime { pill = EngineSetup.shared.isInstalling ? statusPill("Engine wird geladen…", color: .systemOrange) : statusPill("Engine fehlt", color: .systemRed) }
         else if settingUp { pill = statusPill("Wird eingerichtet…", color: .systemOrange) }
-        else if !room.isReady { pill = statusPill("Nicht eingerichtet", color: .systemOrange) }
+        else if !PrefixSetup.isPrepared(room) { pill = statusPill("Wird automatisch aktualisiert", color: .systemOrange) }
         else if busy { pill = statusPill(runningApps > 1 ? "\(runningApps) Apps laufen" : "Läuft", color: .systemGreen) }
         else { pill = statusPill("Bereit", color: .systemGreen) }
-        let dotnet = room.isReady ? (room.hasDotNet48 ? " · .NET 4.8" : " · Wine Mono") : ""
-        let facts = NSTextField(labelWithString: "\(Self.windowsName(room.windowsVersion)) · \(programs.count) \(programs.count == 1 ? "App" : "Apps")\(dotnet)")
+        let facts = NSTextField(labelWithString: "Gemeinsame Windows-Basis · \(programs.count) \(programs.count == 1 ? "App" : "Apps")")
         facts.font = .systemFont(ofSize: 12)
         facts.textColor = .secondaryLabelColor
         let meta = NSStackView(views: [pill, facts])
@@ -370,7 +369,7 @@ final class MainWindowController: NSWindowController, NSOutlineViewDataSource, N
         add(top)
 
         if !runtime { renderEngine() }
-        else if !room.isReady || settingUp || setupLogs[room.id] != nil { renderSetup(room, running: settingUp) }
+        else if settingUp || setupLogs[room.id] != nil { renderSetup(room, running: settingUp) }
 
         // Apps des Raums
         section("Apps", detail: programs.isEmpty ? nil : "\(programs.count)")
@@ -385,23 +384,24 @@ final class MainWindowController: NSWindowController, NSOutlineViewDataSource, N
         typealias Tool = (String, String, String, NSColor, () -> Void)
         let files: [Tool] = [
             ("Explorer", "Dateien im Raum durchsuchen", "folder.fill", .systemBlue, { [weak self] in self?.runTool(["explorer"], room: room, title: "Explorer") }),
-            ("C: im Finder", "Windows-Dateien auf dem Mac", "externaldrive.fill", .systemGray, { NSWorkspace.shared.open(room.driveC) }),
+            ("C: im Finder", "Windows-Dateien auf dem Mac", "externaldrive.fill", .systemGray, { [weak self] in
+                PrefixSetup.prepare(room) { error in
+                    if let error { self?.showError(error.localizedDescription) }
+                    else { NSWorkspace.shared.open(room.driveC) }
+                }
+            }),
             ("Apps suchen", "Startmenü neu einlesen", "magnifyingglass", .systemPurple, { AppScanner.refresh(room) }),
             ("Zertifikat importieren…", "Stammzertifikat hinzufügen", "checkmark.seal.fill", .systemGreen, { [weak self] in self?.importCertificate(into: room) })
         ]
         let system: [Tool] = [
             ("Eingabeaufforderung", "Windows-Befehlszeile (cmd)", "terminal.fill", .darkGray, { [weak self] in self?.runTool(["start", "cmd"], room: room, title: "Eingabeaufforderung") }),
             ("Task-Manager", "Laufende Prozesse", "waveform.path.ecg", .systemRed, { [weak self] in self?.runTool(["taskmgr"], room: room, title: "Task-Manager") }),
-            ("Systemsteuerung", "Software und Geräte", "switch.2", .systemTeal, { [weak self] in self?.runTool(["control"], room: room, title: "Systemsteuerung") }),
-            ("Registry", "Registrierungs-Editor (regedit)", "list.bullet.rectangle.fill", .systemIndigo, { [weak self] in self?.runTool(["regedit"], room: room, title: "Registry") }),
-            ("Wine-Einstellungen", "Grafik, Audio, Windows-Version", "slider.horizontal.3", .systemOrange, { [weak self] in self?.runTool(["winecfg"], room: room, title: "Wine-Einstellungen") }),
-            (".NET Framework 4.8", room.hasDotNet48 ? "Echtes Microsoft .NET ist da" : "Echtes Microsoft .NET installieren", "shippingbox.fill", .systemPink, { [weak self] in self?.installDotNet(room) })
         ]
         for (name, tools) in [("Dateien", files), ("System", system)] {
             groupLabel(name)
             grid(tools.map { tool in
                 let tile = ToolTile(title: tool.0, subtitle: tool.1, symbol: tool.2, tint: tool.3, action: tool.4)
-                tile.isEnabled = (usable || (tool.0 == "C: im Finder" && room.isReady)) && !(tool.0 == ".NET Framework 4.8" && room.hasDotNet48)
+                tile.isEnabled = usable
                 return tile
             })
             if let last = detail.arrangedSubviews.last { detail.setCustomSpacing(16, after: last) }
@@ -421,35 +421,6 @@ final class MainWindowController: NSWindowController, NSOutlineViewDataSource, N
         let existing = ActionMenuItem("Vorhandene .exe hinzufügen…", symbol: "plus.app") { [weak self] in self?.addProgram() }
         existing.isEnabled = true
         menu.addItem(existing)
-        let graphics = NSMenuItem(title: "Grafik", action: nil, keyEquivalent: "")
-        let graphicsMenu = NSMenu()
-        let current = (try? String(contentsOf: room.prefixURL.appendingPathComponent(".virtual/graphics-backend"), encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "dxvk"
-        var backends = [("Kompatibilität (DXVK)", "dxvk")]
-        if D3DMetal.dxmtSupported || current == "dxmt" { backends.append(("Metal (DXMT, experimentell)", "dxmt")) }
-        // Apples D3DMetal darf Virtual nicht mitliefern: Auf Macs mit Apple-Chip führt der Eintrag
-        // durch Download und Import des Game Porting Toolkits und stellt den Raum danach um.
-        if D3DMetal.isSupported || current == "d3dmetal" {
-            backends.append((D3DMetal.isInstalled ? "Apple D3DMetal (DirectX 11/12, Spiele)" : "Apple D3DMetal (DirectX 11/12, Spiele) einrichten…", "d3dmetal"))
-        }
-        for (name, backend) in backends {
-            let item = ActionMenuItem(name) { [weak self] in
-                guard let self else { return }
-                guard !Launcher.shared.hasRunning(in: room), PrefixSetup.current(in: room) == nil else {
-                    self.showError("Bitte zuerst die Programme in diesem Raum beenden, bevor du die Grafik wechselst.")
-                    return
-                }
-                guard backend == "d3dmetal" else { self.runSetup(.graphics(backend), in: room); return }
-                D3DMetalSetup.shared.prepare { [weak self] in
-                    guard let self, !Launcher.shared.hasRunning(in: room), PrefixSetup.current(in: room) == nil else { return }
-                    self.runSetup(.graphics("d3dmetal"), in: room)
-                }
-            }
-            item.state = current == backend ? .on : .off
-            item.isEnabled = room.isReady && PrefixSetup.current(in: room) == nil
-            graphicsMenu.addItem(item)
-        }
-        graphics.submenu = graphicsMenu
-        menu.addItem(graphics)
         menu.addItem(ActionMenuItem("Neuer Raum…", symbol: "square.stack.3d.up.badge.a") { [weak self] in self?.newRoom() })
         if room.id != RoomStore.shared.defaultRoom.id {
             menu.addItem(.separator())
@@ -469,7 +440,7 @@ final class MainWindowController: NSWindowController, NSOutlineViewDataSource, N
         let heading = NSTextField(labelWithString: loading ? "Windows-Engine wird geladen…" : "Die Windows-Engine fehlt noch")
         heading.font = .systemFont(ofSize: 13, weight: .semibold)
         let text = NSTextField(wrappingLabelWithString: canDownload
-            ? "Virtual lädt sie einmalig von GitHub und prüft sie. Danach richtet sich dieser Raum beim ersten Programmstart selbst ein."
+            ? "Virtual lädt die gemeinsame Windows-Unterstützung. Neue und bestehende Räume erhalten danach automatisch dieselbe Basis."
             : "Keine Runtime gefunden. Bitte den Runtime-Pfad in den Einstellungen prüfen.")
         text.font = .systemFont(ofSize: 12)
         text.textColor = .secondaryLabelColor
@@ -516,12 +487,12 @@ final class MainWindowController: NSWindowController, NSOutlineViewDataSource, N
         card.border = done ? .separatorColor : NSColor.systemOrange.withAlphaComponent(0.35)
         let title: String
         if dotnet { title = running ? "Microsoft .NET 4.8 wird installiert…" : (failed ? ".NET-Installation fehlgeschlagen" : ".NET Framework 4.8 installiert") }
-        else { title = running ? "Raum wird eingerichtet…" : (failed ? "Einrichtung fehlgeschlagen" : (done ? "Einrichtung abgeschlossen" : "Dieser Raum ist noch nicht eingerichtet")) }
+        else { title = running ? "Gemeinsame Windows-Unterstützung wird übernommen…" : (failed ? "Aktualisierung fehlgeschlagen" : "Windows-Unterstützung ist bereit") }
         let heading = NSTextField(labelWithString: title)
         heading.font = .systemFont(ofSize: 13, weight: .semibold)
         let explanation = dotnet
             ? "Virtual lädt .NET 4.0 und 4.8 bei Microsoft (etwa 120 MB), ersetzt Wine Mono in diesem Raum und ergänzt die Windows-10-Teile. Das dauert etwa zehn Minuten."
-            : "Virtual richtet diesen Raum beim ersten Programmstart automatisch ein. Dabei werden Windows-Umgebung, .NET und Grafikunterstützung vorbereitet. Das dauert etwa eine Minute."
+            : "Virtual übernimmt automatisch dieselben Laufzeiten, Systemfunktionen und Grafik-Einstellungen wie in allen anderen Räumen. Deine Programme und Dateien bleiben erhalten."
         let text = NSTextField(wrappingLabelWithString: Settings.shared.runtimeIsInstalled
             ? (failed ? "Details stehen im Protokoll unten." : explanation)
             : "Keine Runtime gefunden. Bitte den Runtime-Pfad in den Einstellungen prüfen.")
@@ -543,7 +514,7 @@ final class MainWindowController: NSWindowController, NSOutlineViewDataSource, N
         } else if done || (failed && room.isReady) {
             views.append(button("Ausblenden", #selector(hideSetupLog)))
         } else {
-            let setup = button("Jetzt einrichten", #selector(setupRoom))
+            let setup = button("Erneut versuchen", #selector(setupRoom))
             setup.bezelColor = .controlAccentColor
             setup.isEnabled = Settings.shared.runtimeIsInstalled
             views.append(setup)
@@ -714,7 +685,11 @@ final class MainWindowController: NSWindowController, NSOutlineViewDataSource, N
     }
     @objc fileprivate func newRoom() {
         guard let name = askName("Neuer Raum", value: "", buttonTitle: "Erstellen") else { return }
-        selectRoom(RoomStore.shared.create(name: name))
+        let created = RoomStore.shared.create(name: name)
+        selectRoom(created)
+        PrefixSetup.prepare(created) { [weak self] error in
+            if let error { self?.showError(error.localizedDescription) }
+        }
     }
     @objc fileprivate func renameSelected() {
         if let program {
@@ -759,21 +734,6 @@ final class MainWindowController: NSWindowController, NSOutlineViewDataSource, N
         setupResults[targetRoom.id] = nil
         setup.run(targetRoom, task: task)
         render()
-    }
-    private func installDotNet(_ targetRoom: Room) {
-        let alert = NSAlert()
-        alert.messageText = "Microsoft .NET Framework 4.8 in „\(targetRoom.name)“ installieren?"
-        alert.informativeText = "Für Programme, die mit Wine Mono nicht laufen, etwa weil sie Windows-10-Funktionen nutzen. Virtual lädt dafür etwa 120 MB bei Microsoft und ersetzt Wine Mono in diesem Raum. Das dauert etwa zehn Minuten; laufende Programme im Raum werden vorher beendet."
-        alert.addButton(withTitle: "Installieren")
-        alert.addButton(withTitle: "Abbrechen")
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-        Launcher.shared.stopAll(in: [targetRoom]) { [weak self] unconfirmed in
-            guard unconfirmed.isEmpty else {
-                self?.showError(Launcher.stopFailureMessage(unconfirmed) + " .NET wird erst danach installiert.")
-                return
-            }
-            self?.runSetup(.dotnet48, in: targetRoom)
-        }
     }
     @objc private func installProgram() {
         let targetRoom = room
@@ -849,7 +809,6 @@ final class MainWindowController: NSWindowController, NSOutlineViewDataSource, N
         } else {
             item("Programm hinzufügen…", #selector(addProgram))
             item("Windows-Programme importieren…", #selector(importPrograms))
-            if !room.isReady { item("Raum einrichten", #selector(setupRoom)) }
             if room.id != RoomStore.shared.defaultRoom.id { item("Umbenennen…", #selector(renameSelected)); item("Raum löschen…", #selector(deleteRoom)) }
             menu.addItem(.separator())
             item("Neuer Raum…", #selector(newRoom))
@@ -912,8 +871,13 @@ final class MainWindowController: NSWindowController, NSOutlineViewDataSource, N
             guard let self, let id = note.userInfo?["room"] as? UUID else { return }
             let status = note.userInfo?["status"] as? Int32 ?? -1
             let what = (note.object as? PrefixSetup)?.task == .dotnet48 ? ".NET-Installation" : "Einrichtung"
-            self.setupResults[id] = status
-            self.setupLogs[id, default: ""] += status == 0 ? "\n✓ \(what) abgeschlossen.\n" : "\n\(what) fehlgeschlagen (Status \(status)).\n"
+            if status == 0 {
+                self.setupResults[id] = nil
+                self.setupLogs[id] = nil
+            } else {
+                self.setupResults[id] = status
+                self.setupLogs[id, default: ""] += "\n\(what) fehlgeschlagen (Status \(status)).\n"
+            }
             self.reload()
         }
         on(RoomWatcher.didFindApps) { [weak self] note in

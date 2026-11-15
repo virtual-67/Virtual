@@ -94,6 +94,9 @@ export DXVK_LOG_PATH="$SCRATCH"
 export DXVK_STATE_CACHE_PATH="$SCRATCH"
 export WINMAC_ROOT="$SCRATCH/data"
 export WINMAC_ASSETS_ROOT="$WINMAC_HOME"
+# These probes exercise the engine APIs in a minimal disposable prefix. The
+# uniform room migration contract has its own tests and full installer run.
+export VIRTUAL_BASE_INTERNAL=1
 if [ -x "$WINMAC_HOME/runtime/wine-build/bin/wine" ]; then
     export WINMAC_WINE_BIN="$WINMAC_HOME/runtime/wine-build/bin"
 fi

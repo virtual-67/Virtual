@@ -13,12 +13,28 @@ final class ImportAndLaunchTests: XCTestCase {
         setenv("WINMAC_ASSETS_ROOT", assets.path, 1)
         setenv("WINMAC_RUNTIME", runtime.path, 1)
         try write("test-engine-1", to: assets.appendingPathComponent("engine-version"))
+        try write(#"{"required_files":[],"components":["vcrun2026","d3dcompiler_47"],"prerequisites":[]}"#,
+                  to: assets.appendingPathComponent("support/runtime-baseline.json"))
         try write("""
         #!/bin/bash
         mkdir -p "$WINEPREFIX/drive_c/windows/system32"
         printf 'setup\\n' >> "$WINMAC_ROOT/setup-runs"
         sleep 0.2
         if [ -f "$WINMAC_ROOT/fail-setup" ]; then echo 'test: setup failed'; exit 17; fi
+        if [ -f "$WINMAC_ROOT/fail-components" ]; then echo 'component install failed'; exit 23; fi
+        mkdir -p "$WINEPREFIX/.virtual/components"
+        touch "$WINEPREFIX/.virtual/runtime-baseline" "$WINEPREFIX/.virtual/dotnet"
+        touch "$WINEPREFIX/.virtual/components/vcrun2026" "$WINEPREFIX/.virtual/components/d3dcompiler_47"
+        for folder in 'Program Files' 'Program Files (x86)'; do
+            for major in 6 7 8 9 10; do
+                for framework in Microsoft.NETCore.App Microsoft.WindowsDesktop.App; do
+                    mkdir -p "$WINEPREFIX/drive_c/$folder/dotnet/shared/$framework/$major.0.1"
+                done
+            done
+        done
+        mkdir -p "$WINEPREFIX/drive_c/Program Files (x86)/Microsoft/EdgeWebView/Application/1.0"
+        touch "$WINEPREFIX/drive_c/Program Files (x86)/Microsoft/EdgeWebView/Application/1.0/msedgewebview2.exe"
+        if [ "${VIRTUAL_REPAIR_BASELINE:-0}" = 1 ]; then rm -f "$WINMAC_ROOT/fail-launch"; fi
         """, to: assets.appendingPathComponent("scripts/init-prefix.sh"), executable: true)
         try write("""
         #!/bin/bash
@@ -388,7 +404,7 @@ final class ImportAndLaunchTests: XCTestCase {
         XCTAssertEqual(failures, 0)
     }
 
-    func testParallelAppsInstallDependencyUnionBeforeEitherStarts() throws {
+    func testParallelAppsReceiveTheSameCompleteBaselineBeforeEitherStarts() throws {
         let room = room()
         let first = try program(in: room, filename: "Needs VC.exe")
         let second = try program(in: room, filename: "Needs compiler.exe")
@@ -403,7 +419,9 @@ final class ImportAndLaunchTests: XCTestCase {
         let done = observe(Launcher.didFinishInRoom, count: 2)
         try Launcher.shared.launch(first); try Launcher.shared.launch(second)
         wait(for: [done], timeout: 5)
-        XCTAssertEqual(try String(contentsOf: root.appendingPathComponent("dependency-runs")), "dependencies\n")
+        XCTAssertEqual(setupRuns, 1)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent("dependency-runs").path),
+                       "The app import table must not choose a room's feature set")
         XCTAssertTrue(FileManager.default.fileExists(atPath: room.prefixURL.appendingPathComponent(".virtual/components/vcrun2026").path))
         XCTAssertTrue(FileManager.default.fileExists(atPath: room.prefixURL.appendingPathComponent(".virtual/components/d3dcompiler_47").path))
     }
@@ -411,6 +429,7 @@ final class ImportAndLaunchTests: XCTestCase {
     func testDependencyInstallFailureDoesNotStartProgram() throws {
         let room = room(), app = try program(in: room)
         try ExecutableRequirementsTests.fixtureData(imports: ["vcruntime140.dll"]).write(to: app.url)
+        try write("fail", to: root.appendingPathComponent("fail-components"))
         try write("#!/bin/bash\necho 'component install failed'\nexit 23\n", to: Settings.shared.assetsRoot.appendingPathComponent("scripts/setup-dependencies.sh"), executable: true)
         let done = observe(Launcher.didFail) { note in
             XCTAssertTrue((note.userInfo?["message"] as? String)?.contains("component install failed") == true)

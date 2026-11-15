@@ -92,6 +92,14 @@ reconstructs that exact source under `thirdparty/crossover/`. The older
 26.3 patch series from it. For a new base, validate every required patch and run
 the full preservation gate before replacing the engine.
 
+`0045` (`crossover/0044-Virtual-0045-input-desktop-restoration.patch`) synchronizes
+native windows when the Wine server automatically restores the previous input
+desktop after a temporary desktop's last process exits. Window owners receive
+an internal notification and read the current server state. Windows on inactive
+desktops remain hidden. `scripts/test-desktop-lifecycle.py` checks real native
+window visibility in an isolated prefix for normal exit, abrupt exit and explicit
+desktop restoration; it does not run exam software or change user rooms.
+
 ## Renaming: what actually happens (honestly)
 
 The goal was "wine → virtual" in the source code as well. In practice:
