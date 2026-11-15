@@ -231,12 +231,45 @@ class Preparation:
             if stage.exists():
                 shutil.rmtree(stage)
 
+    def refresh(self, prefix):
+        """A complete room only takes over what a new engine changes (wineboot,
+        registry, graphics); installers whose files are all present are not re-run."""
+        version = self.plan['windows_version']
+        metadata = Path(tempfile.mkdtemp(prefix='virtual-metadata-'))
+        try:
+            for name in ('graphics-env.sh', 'graphics-backend'):
+                (prefix / '.virtual' / name).unlink(missing_ok=True)
+            self.run('scripts/init-prefix.sh', prefix, metadata, version)
+            if not self.native_dotnet_ready(prefix, metadata):
+                return False
+            for module, mode in (('mscoree', 'native'), ('mshtml', 'builtin')):
+                subprocess.run([str(self.runtime / 'bin/virtual'), 'reg', 'add',
+                                'HKCU\\Software\\Wine\\DllOverrides', '/v', module, '/d', mode, '/f'],
+                               env=self.environment(prefix, metadata), check=True)
+            if not self.health(prefix):
+                return False
+            self.stop_server(prefix)
+            self.touched.discard(prefix)
+            atomic_text(prefix / '.virtual/runtime-baseline', self.version)
+            return True
+        finally:
+            shutil.rmtree(metadata, ignore_errors=True)
+
     def prepare(self):
-        self.ensure_base()
         marker = self.prefix / '.virtual/runtime-baseline'
         force = os.environ.get('VIRTUAL_REPAIR_BASELINE') == '1'
         if not force and marker.is_file() and marker.read_text() == self.version and self.health(self.prefix):
             return
+        # Engine or setup scripts changed, but the room already has every component:
+        # check the files instead of reinstalling everything, and build the shared
+        # base only when a new, empty room actually needs it.
+        if not force and marker.is_file() and self.health(self.prefix):
+            print('==> Alle Windows-Komponenten sind schon da – übernehme nur die Engine-Anpassungen…', flush=True)
+            if self.refresh(self.prefix):
+                print('==> Gemeinsame Windows-Unterstützung ist vollständig eingerichtet.', flush=True)
+                return
+            print('==> Schnellabgleich reicht nicht – richte die fehlenden Teile ein…', flush=True)
+        self.ensure_base()
         if not self.prefix.exists() or not any(self.prefix.iterdir()):
             print('==> Übernehme die vollständige gemeinsame Basis in den neuen Raum…', flush=True)
             self.copy_base()
