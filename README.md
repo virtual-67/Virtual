@@ -323,6 +323,14 @@ support. A modern **.NET Desktop Runtime** (such as .NET 8) is a separate produc
 and does not replace the .NET Framework 4.8 dependency of older applications.
 Compatibility still depends on each application's Windows APIs.
 
+Room preparation supplies missing keyboard layout descriptions (all standard
+Windows layouts) for native .NET Framework clients that read
+`InputLanguage.LayoutName`; a missing layout key crashes them at startup. Existing
+descriptions and the selected Mac keyboard layout are preserved. The regression
+probe in `winrt/tests/keyboard_layout_names.cs` reads the current and installed
+layouts through WinForms; compile it with the room's .NET Framework `csc.exe` and
+`/r:System.Windows.Forms.dll`, then run it in the same room.
+
 Native .NET Framework 4.8 and the WinRT bridge belong to the shared baseline and
 are supplied to every room automatically. There is no separate installation tile
 and no opt-in room profile. Preparation may take several minutes the first time.
