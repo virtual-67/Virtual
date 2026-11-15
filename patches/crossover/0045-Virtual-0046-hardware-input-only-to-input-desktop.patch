@@ -1,0 +1,37 @@
+Subject: [PATCH] server: Deliver hardware input only to the input desktop
+
+As on Windows, hardware input reaches only the input desktop. Upstream Wine
+switches the input desktop to the desktop of the window an event is aimed at.
+Virtual hides native windows of inactive desktops (patches 0015/0045), but the
+Mac driver can still report stray events for them, e.g. the key window of
+another process or the cursor over a window that is being hidden. Each such
+event switched a kiosk desktop (CreateDesktop + SwitchDesktop) back to Default;
+since 0045 forwards every server transition to Cocoa, all windows of the prefix
+flipped invisible and kiosk software fought the switch until it failed
+("Detected desktop switch to 'Default'"). The desktop-lifecycle test failed
+the same way whenever the mouse was in use.
+
+Drop hardware messages for windows of a non-input desktop instead of switching.
+Injected input keeps its existing rule. No application-specific checks.
+---
+diff --git a/server/queue.c b/server/queue.c
+--- a/server/queue.c
++++ b/server/queue.c
+@@ -3245,6 +3245,17 @@
+     int wait = 0;
+ 
+     if (!(desktop = get_hardware_input_desktop( req->win ))) return;
++    /* Virtual: as on Windows, hardware input only reaches the input desktop.
++     * Native windows of other desktops are hidden, but the Mac driver can still
++     * report stray events for them (mouse moved over a closing window, key
++     * window of another process). Switching the input desktop for those made
++     * kiosk desktops (SwitchDesktop) flip back to Default within a second. */
++    if (origin == IMO_HARDWARE && desktop->winstation->input_desktop &&
++        desktop != desktop->winstation->input_desktop)
++    {
++        release_object( desktop );
++        return;
++    }
+     if ((origin == IMO_INJECTED && desktop != current->queue->input->desktop) ||
+         !set_input_desktop( desktop->winstation, desktop ))
+     {
