@@ -236,6 +236,19 @@ fi
 
 rm -f "$cursor_query"
 
+# WinForms InputLanguage.LayoutName reads this registry tree, even when Wine
+# already provides the keyboard through the Mac driver. A missing tree crashes
+# native .NET clients during startup. Keep existing layout descriptions intact.
+for layout in '00000409|US' '00000407|German'; do
+    layout_key='HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\'"${layout%%|*}"
+    if ! WINMAC_EXPECT_NONZERO=1 "$BIN/virtual" reg query "$layout_key" /v 'Layout Text' >/dev/null 2>&1; then
+        "$BIN/virtual" reg add "$layout_key" /v 'Layout Text' /t REG_SZ /d "${layout#*|}" /f >/dev/null 2>&1 \
+            || fail "Tastaturlayout konnte nicht eingerichtet werden: ${layout%%|*}"
+    fi
+    "$BIN/virtual" reg query "$layout_key" /v 'Layout Text' >/dev/null 2>&1 \
+        || fail "Tastaturlayout ist nicht lesbar: ${layout%%|*}"
+done
+
 # .NET: nur anbieten, wenn eine Datei bereitliegt (kein Zwang, kein Download hier).
 DOTNET="${WINMAC_DOTNET:-$HOME/Downloads/dotnet-desktop.exe}"
 DOTNET_FAILED=0
