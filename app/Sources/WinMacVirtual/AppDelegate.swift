@@ -59,6 +59,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return true
     }
 
+    /// Standard-Infofenster mit Dank (Credits) unter der Versionsnummer.
+    @objc private func showAbout() {
+        let credits = NSMutableAttributedString(string: "Großer Dank an Johannes Grof für seine Hilfe bei Virtual.",
+            attributes: [.font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize),
+                         .foregroundColor: NSColor.secondaryLabelColor])
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.alignment = .center
+        credits.addAttribute(.paragraphStyle, value: paragraph, range: NSRange(location: 0, length: credits.length))
+        NSApp.orderFrontStandardAboutPanel(options: [.credits: credits])
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
     private func buildMenu() {
         let mainMenu = NSMenu()
 
@@ -66,7 +78,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         mainMenu.addItem(appItem)
         let appMenu = NSMenu()
         appItem.submenu = appMenu
-        appMenu.addItem(withTitle: "Über Virtual", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        appMenu.addItem(withTitle: "Über Virtual", action: #selector(showAbout), keyEquivalent: "")
         appMenu.addItem(withTitle: "Kiosk-App verkleinern/vergrößern", action: #selector(toggleOverlay), keyEquivalent: "")
         appMenu.addItem(withTitle: "Nach Updates suchen…", action: #selector(checkForUpdates), keyEquivalent: "")
         appMenu.addItem(.separator())

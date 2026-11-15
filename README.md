@@ -519,6 +519,11 @@ uv run --with pyyaml python -m unittest discover -s scripts/tests -v
 - [x] Smoke test in a throwaway prefix (`scripts/smoke-test.sh`)
 - [x] Update check via GitHub releases (`scripts/release.sh`)
 
+## Credits
+
+Special thanks to **Johannes Grof** for his great help with Virtual: testing on
+his own Mac, tracking down hard bugs and many ideas along the way.
+
 ## License
 
 Free for everyone. © 2026 Daniel Özdek, released under the
