@@ -236,18 +236,147 @@ fi
 
 rm -f "$cursor_query"
 
-# WinForms InputLanguage.LayoutName reads this registry tree, even when Wine
-# already provides the keyboard through the Mac driver. A missing tree crashes
-# native .NET clients during startup. Keep existing layout descriptions intact.
-for layout in '00000409|US' '00000407|German'; do
-    layout_key='HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\'"${layout%%|*}"
-    if ! WINMAC_EXPECT_NONZERO=1 "$BIN/virtual" reg query "$layout_key" /v 'Layout Text' >/dev/null 2>&1; then
-        "$BIN/virtual" reg add "$layout_key" /v 'Layout Text' /t REG_SZ /d "${layout#*|}" /f >/dev/null 2>&1 \
-            || fail "Tastaturlayout konnte nicht eingerichtet werden: ${layout%%|*}"
-    fi
-    "$BIN/virtual" reg query "$layout_key" /v 'Layout Text' >/dev/null 2>&1 \
-        || fail "Tastaturlayout ist nicht lesbar: ${layout%%|*}"
-done
+# WinForms (InputLanguage.LayoutName) öffnet "Keyboard Layouts\<Sprache>" ohne Prüfung:
+# fehlt der Schlüssel, stürzt jeder .NET-Framework-Client beim Start ab (z. B. SEB 3.10).
+# Welche Sprache gefragt wird, hängt von Mac-Layout und Region ab – deshalb alle
+# Standard-Layouts. Vorhandene Namen bleiben. Ein Export und ein Import statt zweier
+# Wine-Aufrufe pro Layout; Dateien statt Pipes (Wine-Dienste halten Pipes offen).
+layouts_export="$(mktemp -t virtual-kbd-export)"
+layouts_import="$(mktemp -t virtual-kbd-import)"
+WINMAC_EXPECT_NONZERO=1 "$BIN/virtual" reg export 'HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts' \
+    "Z:${layouts_export//\//\\}" /y >/dev/null 2>&1 || true
+named_layouts="$( { iconv -f UTF-16 -t UTF-8 "$layouts_export" 2>/dev/null || cat "$layouts_export"; } | tr -d '\r' | awk '
+    /^\[/ { key = tolower($0); sub(/.*\\/, "", key); sub(/\]$/, "", key); next }
+    /^"Layout Text"=/ && key != "" { print key }')"
+{
+    printf 'Windows Registry Editor Version 5.00\r\n\r\n'
+    while IFS='|' read -r klid name; do
+        [ -n "$klid" ] || continue
+        case $'\n'"$named_layouts"$'\n' in *$'\n'"$klid"$'\n'*) continue ;; esac
+        printf '[HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Control\\Keyboard Layouts\\%s]\r\n"Layout Text"="%s"\r\n\r\n' "$klid" "$name"
+    done <<'LAYOUTS'
+00000401|Arabic (Saudi Arabia)
+00000402|Bulgarian (Bulgaria)
+00000404|Chinese, Traditional (Taiwan)
+00000405|Czech (Czechia)
+00000406|Danish (Denmark)
+00000407|German (Germany)
+00000408|Greek (Greece)
+00000409|English (United States)
+0000040a|Spanish (Spain, Traditional Sort)
+0000040b|Finnish (Finland)
+0000040c|French (France)
+0000040d|Hebrew (Israel)
+0000040e|Hungarian (Hungary)
+0000040f|Icelandic (Iceland)
+00000410|Italian (Italy)
+00000411|Japanese (Japan)
+00000412|Korean (South Korea)
+00000413|Dutch (Netherlands)
+00000414|Norwegian Bokmål (Norway)
+00000415|Polish (Poland)
+00000416|Portuguese (Brazil)
+00000418|Romanian (Romania)
+00000419|Russian (Russia)
+0000041a|Croatian (Croatia)
+0000041b|Slovak (Slovakia)
+0000041c|Albanian (Albania)
+0000041d|Swedish (Sweden)
+0000041e|Thai (Thailand)
+0000041f|Turkish (Türkiye)
+00000420|Urdu (Pakistan)
+00000422|Ukrainian (Ukraine)
+00000423|Belarusian (Belarus)
+00000424|Slovenian (Slovenia)
+00000425|Estonian (Estonia)
+00000426|Latvian (Latvia)
+00000427|Lithuanian (Lithuania)
+00000428|Tajik (Cyrillic, Tajikistan)
+00000429|Persian (Iran)
+0000042a|Vietnamese (Vietnam)
+0000042b|Armenian (Armenia)
+0000042c|Azerbaijani (Latin, Azerbaijan)
+0000042e|Upper Sorbian (Germany)
+0000042f|Macedonian (North Macedonia)
+00000432|Tswana (South Africa)
+00000437|Georgian (Georgia)
+00000438|Faroese (Faroe Islands)
+00000439|Hindi (India)
+0000043a|Maltese (Malta)
+0000043b|North Sámi (Norway)
+0000043f|Kazakh (Kazakhstan)
+00000440|Kyrgyz (Kyrgyzstan)
+00000442|Turkmen (Turkmenistan)
+00000444|Tatar (Russia)
+00000445|Bangla (India)
+00000446|Punjabi (India)
+00000447|Gujarati (India)
+00000448|Odia (India)
+00000449|Tamil (India)
+0000044a|Telugu (India)
+0000044b|Kannada (India)
+0000044c|Malayalam (India)
+0000044d|Assamese (India)
+0000044e|Marathi (India)
+00000450|Mongolian (Mongolia)
+00000451|Tibetan (China mainland)
+00000452|Welsh (United Kingdom)
+00000453|Khmer (Cambodia)
+00000454|Lao (Laos)
+0000045a|Assyrian (Syria)
+0000045b|Sinhala (Sri Lanka)
+0000045c|Cherokee (Cherokee, United States)
+00000461|Nepali (Nepal)
+00000463|Pashto (Afghanistan)
+00000465|Dhivehi (Maldives)
+00000468|Hausa (Latin, Nigeria)
+0000046a|Yoruba (Nigeria)
+0000046c|Northern Sotho (South Africa)
+0000046d|Bashkir (Russia)
+0000046e|Luxembourgish (Luxembourg)
+0000046f|Kalaallisut (Greenland)
+00000470|Igbo (Nigeria)
+00000474|Guarani (Paraguay)
+00000475|Hawaiian (United States)
+00000480|Uyghur (China mainland)
+00000481|Māori (New Zealand)
+00000485|Sakha (Russia)
+00000488|Wolof (Senegal)
+00000492|Kurdish, Sorani (Arabic, Iraq)
+00000804|Chinese (China mainland)
+00000807|German (Switzerland)
+00000809|English (United Kingdom)
+0000080a|Spanish (Mexico)
+0000080c|French (Belgium)
+00000813|Dutch (Belgium)
+00000816|Portuguese (Portugal)
+0000081a|Serbian (Latin, Serbia)
+0000082c|Azerbaijani (Cyrillic, Azerbaijan)
+0000083b|North Sámi (Sweden)
+00000843|Uzbek (Cyrillic, Uzbekistan)
+00000850|Mongolian (Mongolian, China mainland)
+0000085d|Inuktitut (Latin, Canada)
+0000085f|Central Atlas Tamazight (Latin, Algeria)
+00000c04|Chinese, Traditional (Hong Kong)
+00000c0c|French (Canada)
+00000c1a|Serbian (Cyrillic, Serbia)
+00001004|Chinese, Simplified (Singapore)
+00001009|English (Canada)
+0000100c|French (Switzerland)
+0000105f|Central Atlas Tamazight (Tifinagh, Morocco)
+00001404|Chinese, Traditional (Macao)
+00001809|English (Ireland)
+0000201a|Bosnian (Cyrillic, Bosnia & Herzegovina)
+00004009|English (India)
+LAYOUTS
+} | iconv -f UTF-8 -t UTF-16LE > "$layouts_import.body"
+{ printf '\xff\xfe'; cat "$layouts_import.body"; } > "$layouts_import"
+"$BIN/virtual" regedit /s "Z:${layouts_import//\//\\}" >/dev/null 2>&1
+layouts_status=$?
+rm -f "$layouts_export" "$layouts_import" "$layouts_import.body"
+[ "$layouts_status" = 0 ] || fail "Tastaturlayouts konnten nicht eingerichtet werden."
+"$BIN/virtual" reg query 'HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000409' /v 'Layout Text' >/dev/null 2>&1 \
+    || fail "Tastaturlayouts sind nicht lesbar."
 
 # .NET: nur anbieten, wenn eine Datei bereitliegt (kein Zwang, kein Download hier).
 DOTNET="${WINMAC_DOTNET:-$HOME/Downloads/dotnet-desktop.exe}"
