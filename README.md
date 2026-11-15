@@ -40,8 +40,10 @@ English translation.
 Intel. DXMT needs macOS 15; Apple's D3DMetal needs Apple silicon and macOS 14.
 
 For users: download `Virtual-<version>.zip` from the latest release, move
-`Virtual.app` to Applications and open it. New release archives include their
-Windows engine. Older slim installations can download the engine from the same
+`Virtual.app` to Applications and open it. Full release archives include their
+Windows engine. Small app-only updates reuse the installed engine; new slim
+installations download the engine identified by that release's `engine.json`.
+Older slim installations can download the engine from the same
 release and keep it in `~/Library/Application Support/Virtual/Engine`. Apple
 silicon requires Rosetta. No checkout, Homebrew, Python, terminal commands
 or agent is needed (`Virtual.app/Contents/MacOS/Virtual --install-engine` does the

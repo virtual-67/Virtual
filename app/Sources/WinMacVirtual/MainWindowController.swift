@@ -15,6 +15,7 @@ final class MainWindowController: NSWindowController, NSOutlineViewDataSource, N
     private var announcedRoomID: UUID?
     private var observers: [NSObjectProtocol] = []
     private var setupLogs: [UUID: String] = [:]
+    private var setupProgressViews: (roomID: UUID, label: NSTextField, bar: NSProgressIndicator)?
     /// Exitstatus der letzten Einrichtung bzw. .NET-Installation je Raum.
     private var setupResults: [UUID: Int32] = [:]
     private var programLogs: [UUID: String] = [:]
@@ -506,11 +507,27 @@ final class MainWindowController: NSWindowController, NSOutlineViewDataSource, N
         let symbol = done ? "checkmark" : (failed ? "exclamationmark.triangle.fill" : (dotnet ? "shippingbox.fill" : "wrench.and.screwdriver.fill"))
         var views: [NSView] = [symbolBadge(symbol, tint: done ? .systemGreen : .systemOrange), texts]
         if running {
-            let spinner = NSProgressIndicator()
-            spinner.style = .spinning
-            spinner.controlSize = .small
-            spinner.startAnimation(nil)
-            views.append(spinner)
+            let percent = PrefixSetup.current(in: room)?.progress.percent ?? 0
+            let value = NSTextField(labelWithString: "\(percent) %")
+            value.font = .monospacedDigitSystemFont(ofSize: 13, weight: .medium)
+            value.alignment = .right
+            let bar = NSProgressIndicator()
+            bar.style = .bar
+            bar.isIndeterminate = false
+            bar.minValue = 0
+            bar.maxValue = 100
+            bar.doubleValue = Double(percent)
+            setupProgressViews = (room.id, value, bar)
+            bar.controlSize = .small
+            bar.setAccessibilityLabel("Fortschritt der Windows-Vorbereitung")
+            let status = NSStackView(views: [value, bar])
+            status.orientation = .vertical
+            status.alignment = .trailing
+            status.spacing = 5
+            status.toolTip = "Abgeschlossene Einrichtungsschritte. Einzelne Installationen können unterschiedlich lange dauern."
+            bar.widthAnchor.constraint(equalToConstant: 88).isActive = true
+            status.setContentHuggingPriority(.required, for: .horizontal)
+            views.append(status)
         } else if done || (failed && room.isReady) {
             views.append(button("Ausblenden", #selector(hideSetupLog)))
         } else {
@@ -857,6 +874,11 @@ final class MainWindowController: NSWindowController, NSOutlineViewDataSource, N
         }
         on(PrefixSetup.didLog) { [weak self] note in
             guard let self, let id = note.userInfo?["room"] as? UUID, let line = note.userInfo?["line"] as? String else { return }
+            if self.program == nil, self.room.id == id, let views = self.setupProgressViews, views.roomID == id,
+               let job = PrefixSetup.current(in: self.room) {
+                views.label.stringValue = "\(job.progress.percent) %"
+                views.bar.doubleValue = Double(job.progress.percent)
+            }
             self.setupLogs[id, default: ""] += line
             for pending in Library.shared.programs where pending.room.id == id && Launcher.shared.isPreparing(pending) {
                 self.programLogs[pending.id, default: ""] += line

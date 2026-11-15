@@ -38,6 +38,7 @@ final class PrefixSetup {
     private var output = ""
     private(set) var room: Room?
     private(set) var task: Task = .setup
+    private(set) var progress = SetupProgress(components: [])
 
     static func isPrepared(_ room: Room) -> Bool {
         room.isReady && RuntimeBaseline.isInstalled(in: room)
@@ -136,6 +137,11 @@ final class PrefixSetup {
         isRunning = true
         self.room = room
         self.task = task
+        if let data = try? Data(contentsOf: RuntimeBaseline.manifestURL),
+           let manifest = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            progress = SetupProgress(components: (manifest["components"] as? [String] ?? [])
+                                     + (manifest["prerequisites"] as? [String] ?? []))
+        }
         Self.active[room.id] = self
         NotificationCenter.default.post(name: Self.didChange, object: nil)
 
@@ -215,10 +221,12 @@ final class PrefixSetup {
     func cancel() { process?.terminate() }
 
     private func append(_ text: String) {
+        progress.receive(text)
         output = String((output + text).suffix(8000))
         NotificationCenter.default.post(name: Self.didLog, object: self, userInfo: ["line": text, "room": room!.id])
     }
     private func finish(status: Int32, error: Error?) {
+        progress.finish(succeeded: status == 0 && error == nil)
         isRunning = false
         process = nil
         let roomID = room!.id
