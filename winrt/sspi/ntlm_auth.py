@@ -221,6 +221,13 @@ def main() -> int:
                 raise ValueError("identity must live in <prefix>/.virtual")
             initialize(prefix, username, domain)
         identity = read_identity(path)
+        if args.room_principal and "\\" in args.room_principal:
+            domain, _, username = args.room_principal.partition("\\")
+            # Wine's computer name follows the Mac's network host name ("Mac" on some
+            # networks) and msv1_0 expects exactly COMPUTERNAME\user. The room secret,
+            # not the name stored at creation, proves that the caller belongs to the room.
+            if domain and username.casefold() == identity["username"].casefold():
+                identity = dict(identity, domain=domain)
         os.environ.pop("NTLM_USER_FILE", None)
         os.environ["LM_COMPAT_LEVEL"] = "5"
         helper = Helper(identity, args.helper_protocol, args.username, args.domain, args.use_cached_creds)
