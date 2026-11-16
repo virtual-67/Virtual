@@ -64,6 +64,9 @@ room-specific graphics profiles and managed runtime overrides. Live rooms wait
 until their running programs finish. No component or Windows-version selection
 is exposed in the normal interface. Concurrent starts share preparation; failed
 preparation never produces a ready marker and can be retried.
+After an engine update, a room whose required files and components are complete
+receives the engine/registry/graphics refresh without rerunning its installers.
+A failed refresh keeps the previous completion marker so the next launch retries.
 EXE, MSI and LNK imports share this launch path, including Finder's Open With.
 Portable applications retain their working directory and must keep their complete
 folder. Installers are tracked with their child processes, and newly installed
@@ -351,6 +354,15 @@ fixes therefore reach other users as part of the update. Rooms are prepared for
 the new engine on their next launch. If `~/WinMac_Virtual` is an unmodified git checkout, the
 scripts are updated with `git pull --ff-only` as well. The check can be turned off
 in the settings; without a window: `"Virtual.app/Contents/MacOS/Virtual" --update`.
+
+Release packaging checks the installed Mac driver's foreground-clearing API
+import. Candidate builds install the completed Wine build into staging and copy
+all rebuilt artifacts into the isolated runtime, preserving additional graphics
+and media libraries. The bundle gate also compares packaged setup scripts and
+baseline manifests with the source checkout, so preparation fixes require a
+matching engine. The symbol check covers the known stale-driver regression.
+App-switch and desktop-lifecycle acceptance checks remain part of runtime testing
+in [the foreground probe instructions](winrt/tests/README-foreground-desktop-probe.md).
 
 Publish a new version (requires the GitHub CLI `gh`):
 

@@ -165,6 +165,31 @@ exit 0
         self.assertEqual((second / 'drive_c/two.txt').read_text(), 'second room')
         self.assertTrue(last.health(second))
 
+    def test_complete_room_refreshes_after_engine_update_without_running_installers(self):
+        self.prepare()
+        before = self.operations()
+        self.write(self.assets / 'engine-version', 'updated-engine')
+        self.prepare()
+        self.assertEqual([op[0] for op in self.operations()[len(before):]], ['init'])
+        self.assertEqual(len(list((self.root / '.virtual/system-bases').glob('*/ready'))), 1)
+
+    def test_failed_refresh_keeps_old_marker_and_can_be_retried(self):
+        self.prepare()
+        marker = self.prefix / '.virtual/runtime-baseline'
+        old = marker.read_text()
+        self.write(self.assets / 'engine-version', 'updated-engine')
+        init = self.assets / 'scripts/init-prefix.sh'
+        original = init.read_text()
+        self.write(init, '#!/bin/sh\nexit 23\n', executable=True)
+        with self.assertRaisesRegex(RuntimeError, 'status 23'):
+            self.prepare()
+        self.assertEqual(marker.read_text(), old)
+        self.write(init, original, executable=True)
+        retry = self.prepare()
+        self.assertEqual(marker.read_text(), retry.version)
+        self.assertNotEqual(marker.read_text(), old)
+        self.assertEqual([op[0] for op in self.operations()], ['init', 'dotnet48', 'components', 'init'])
+
     def test_failed_common_base_cannot_create_a_partially_supported_room(self):
         self.write(self.root / 'fail', 'installer failure')
         with self.assertRaisesRegex(RuntimeError, 'status 23'):

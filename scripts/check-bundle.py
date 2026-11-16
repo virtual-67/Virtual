@@ -73,6 +73,19 @@ def require_bundle(bundle):
         return plistlib.load(f)
 
 
+def require_current_engine_scripts(engine):
+    # App-only releases can reuse an engine, but a changed preparation script
+    # must reach users together with the app that was tested against it.
+    for relative in ('scripts/init-prefix.sh', 'scripts/prepare-room.py',
+                     'scripts/setup-dotnet48.sh', 'scripts/setup-webview2.sh',
+                     'scripts/setup-dependencies.sh', 'scripts/install-dotnet-runtime.py',
+                     'support/runtime-baseline.json', 'support/components.lock.json',
+                     'setup-graphics.sh'):
+        packaged = engine / relative
+        if not packaged.is_file() or digest(packaged) != digest(ROOT / relative):
+            raise ValueError(f'Engine contains stale or missing setup assets: {relative}')
+
+
 def git(*args):
     return subprocess.check_output(['git', '-C', str(ROOT), *args]).decode().strip()
 
@@ -90,6 +103,7 @@ def main():
     # A failed retry must never leave a stale successful receipt at this path.
     receipt.unlink(missing_ok=True)
     info = require_bundle(bundle)
+    require_current_engine_scripts(bundle / 'Contents/Resources/Engine')
     subprocess.run(['codesign', '--verify', '--deep', '--strict', str(bundle)], check=True)
     before, entries = inventory(bundle)
     revision = git('rev-parse', 'HEAD')
