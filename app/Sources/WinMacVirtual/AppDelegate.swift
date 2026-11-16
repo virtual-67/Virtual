@@ -20,6 +20,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let logs = Settings.shared.logsPath
         DispatchQueue.global(qos: .utility).async { Settings.pruneLogs(in: logs, olderThan: 14) }
         _ = OverlayController.shared   // Tastenkombination für Kiosk-Apps, solange Programme laufen
+        BrowserOverlay.shared.update()  // Browser-Overlay, immer per Tastenkombination erreichbar
         let urls = pendingURLs
         pendingURLs.removeAll()
         urls.forEach { Handoff.shared.open($0) }
@@ -29,7 +30,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Updater.shared.checkOnLaunch()
     }
 
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        !Settings.shared.browserOverlayEnabled
+    }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         if !flag { mainController.window?.makeKeyAndOrderFront(nil) }
@@ -80,6 +83,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         appItem.submenu = appMenu
         appMenu.addItem(withTitle: "Über Virtual", action: #selector(showAbout), keyEquivalent: "")
         appMenu.addItem(withTitle: "Kiosk-App verkleinern/vergrößern", action: #selector(toggleOverlay), keyEquivalent: "")
+        appMenu.addItem(withTitle: "Browser-Overlay ein-/ausblenden", action: #selector(toggleBrowserOverlay), keyEquivalent: "")
         appMenu.addItem(withTitle: "Nach Updates suchen…", action: #selector(checkForUpdates), keyEquivalent: "")
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "Einstellungen…", action: #selector(openSettings), keyEquivalent: ",")
@@ -107,6 +111,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func toggleOverlay() { OverlayController.shared.toggle() }
+    @objc private func toggleBrowserOverlay() { BrowserOverlay.shared.toggle() }
     @objc private func openSettings() { SettingsWindowController.shared.showWindow(nil) }
     @objc private func checkForUpdates() { Updater.shared.check(interactive: true) }
     @objc private func importFromMenu() { mainController.importPrograms() }

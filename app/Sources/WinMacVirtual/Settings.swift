@@ -1,4 +1,5 @@
 import Foundation
+import Carbon
 
 /// Zentrale Einstellungen und Pfade. Werte liegen in UserDefaults,
 /// mit sinnvollen Vorgaben relativ zu ~/WinMac_Virtual.
@@ -117,6 +118,28 @@ final class Settings {
         get { defaults.object(forKey: "metalHUD") as? Bool ?? false }
         set { defaults.set(newValue, forKey: "metalHUD") }
     }
+    /// Browser-Overlay über allen Fenstern (eigene Tastenkombination, Standard ⌃⌥B).
+    var browserOverlayEnabled: Bool {
+        get { defaults.object(forKey: "browserOverlayEnabled") as? Bool ?? true }
+        set { defaults.set(newValue, forKey: "browserOverlayEnabled") }
+    }
+
+    var browserOverlayShortcut: OverlayController.Shortcut {
+        get {
+            guard defaults.object(forKey: "browserOverlayKey") != nil else {
+                return .init(key: UInt32(kVK_ANSI_B), modifiers: UInt32(controlKey | optionKey), title: "⌃⌥B")
+            }
+            return .init(key: UInt32(defaults.integer(forKey: "browserOverlayKey")),
+                         modifiers: UInt32(defaults.integer(forKey: "browserOverlayModifiers")),
+                         title: defaults.string(forKey: "browserOverlayTitle") ?? "⌃⌥B")
+        }
+        set {
+            defaults.set(Int(newValue.key), forKey: "browserOverlayKey")
+            defaults.set(Int(newValue.modifiers), forKey: "browserOverlayModifiers")
+            defaults.set(newValue.title, forKey: "browserOverlayTitle")
+        }
+    }
+
     var overlayShortcut: OverlayController.Shortcut {
         get {
             guard defaults.object(forKey: "overlayKey") != nil else { return .standard }

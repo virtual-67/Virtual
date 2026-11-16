@@ -9,9 +9,11 @@ final class SettingsWindowController: NSWindowController {
     private var hudBox: NSButton!
     private var cleanupBox: NSButton!
     private var shortcutRecorder: ShortcutRecorder!
+    private var browserBox: NSButton!
+    private var browserRecorder: ShortcutRecorder!
 
     convenience init() {
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 570, height: 560),
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 570, height: 680),
                               styleMask: [.titled, .closable], backing: .buffered, defer: false)
         window.title = "Einstellungen"
         self.init(window: window)
@@ -53,6 +55,18 @@ final class SettingsWindowController: NSWindowController {
         shortcutRow.alignment = .centerY
         stack.addArrangedSubview(shortcutRow)
 
+        browserBox = NSButton(checkboxWithTitle: "Browser als Overlay über allen Fenstern", target: nil, action: nil)
+        browserBox.state = Settings.shared.browserOverlayEnabled ? .on : .off
+        stack.addArrangedSubview(browserBox)
+        browserRecorder = ShortcutRecorder(shortcut: Settings.shared.browserOverlayShortcut,
+                                           label: "Tastenkombination für das Browser-Overlay")
+        let browserLabel = NSTextField(labelWithString: "Ein- / Ausblenden:")
+        let browserRow = NSStackView(views: [browserLabel, browserRecorder])
+        browserRow.spacing = 12
+        browserRow.alignment = .centerY
+        stack.addArrangedSubview(browserRow)
+        stack.addArrangedSubview(explanation("Bleibt auch über Spielen im Vollbild oben und funktioniert, wenn Virtual im Hintergrund läuft. Die Durchsichtigkeit stellst du direkt im Browser ein."))
+
         hudBox = NSButton(checkboxWithTitle: "Leistungsanzeige (FPS) in Spielen einblenden", target: nil, action: nil)
         hudBox.state = Settings.shared.metalHUD ? .on : .off
         stack.addArrangedSubview(hudBox)
@@ -81,6 +95,7 @@ final class SettingsWindowController: NSWindowController {
     @objc private func saveAndClose() {
         do {
             if overlayBox.state == .on { try OverlayController.shared.configure(shortcutRecorder.shortcut) }
+            if browserBox.state == .on { try BrowserOverlay.shared.configure(browserRecorder.shortcut) }
         } catch {
             NSAlert(error: error).runModal()
             return
@@ -91,6 +106,9 @@ final class SettingsWindowController: NSWindowController {
         Settings.shared.autoCleanup = cleanupBox.state == .on
         Settings.shared.overlayShortcut = shortcutRecorder.shortcut
         OverlayController.shared.update()
+        Settings.shared.browserOverlayEnabled = browserBox.state == .on
+        Settings.shared.browserOverlayShortcut = browserRecorder.shortcut
+        BrowserOverlay.shared.update()
         window?.performClose(nil)
     }
 }

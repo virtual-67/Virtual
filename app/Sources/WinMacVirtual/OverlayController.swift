@@ -8,6 +8,7 @@ import Carbon
 final class OverlayController {
     static let shared = OverlayController()
     static let notification = Notification.Name("com.oezdek.virtual.kiosk")
+    static let hotkeySignature: OSType = 0x5652544c
     private(set) var shrunk = false
     private var hotkey: EventHotKeyRef?
     private var handler: EventHandlerRef?
@@ -37,8 +38,13 @@ final class OverlayController {
 
     private init() {
         var type = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
-        InstallEventHandler(GetApplicationEventTarget(), { _, _, context in
-            guard let context else { return OSStatus(eventNotHandledErr) }
+        InstallEventHandler(GetApplicationEventTarget(), { _, event, context in
+            guard let event, let context else { return OSStatus(eventNotHandledErr) }
+            var id = EventHotKeyID()
+            GetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID),
+                              nil, MemoryLayout<EventHotKeyID>.size, nil, &id)
+            // Weitere Kombinationen (Browser-Overlay) haben eigene IDs und eigene Handler.
+            guard id.signature == OverlayController.hotkeySignature, id.id == 1 else { return OSStatus(eventNotHandledErr) }
             Unmanaged<OverlayController>.fromOpaque(context).takeUnretainedValue().toggle()
             return noErr
         }, 1, &type, Unmanaged.passUnretained(self).toOpaque(), &handler)
@@ -60,7 +66,7 @@ final class OverlayController {
     func configure(_ shortcut: Shortcut) throws {
         if let registered, registered.0 == shortcut.key && registered.1 == shortcut.modifiers { return }
         var candidate: EventHotKeyRef?
-        let id = EventHotKeyID(signature: 0x5652544c, id: 1)
+        let id = EventHotKeyID(signature: Self.hotkeySignature, id: 1)
         let status = RegisterEventHotKey(shortcut.key, shortcut.modifiers, id, GetApplicationEventTarget(), 0, &candidate)
         guard status == noErr else { throw OverlayError.shortcut(status) }
         if let hotkey { UnregisterEventHotKey(hotkey) }
@@ -91,17 +97,19 @@ final class OverlayController {
 
 /// Erfasst echte Tastencodes statt textbasierter Kombinationen; funktioniert auch außerhalb Virtual.
 final class ShortcutRecorder: NSButton {
-    var shortcut = Settings.shared.overlayShortcut { didSet { if !recording { title = shortcut.title } } }
+    var shortcut: OverlayController.Shortcut { didSet { if !recording { title = shortcut.title } } }
     private var recording = false
     override var acceptsFirstResponder: Bool { true }
 
-    init() {
+    init(shortcut: OverlayController.Shortcut = Settings.shared.overlayShortcut,
+         label: String = "Tastenkombination für Bildschirm-Overlay") {
+        self.shortcut = shortcut
         super.init(frame: .zero)
         bezelStyle = .rounded
         title = shortcut.title
         target = self
         action = #selector(record)
-        setAccessibilityLabel("Tastenkombination für Bildschirm-Overlay")
+        setAccessibilityLabel(label)
     }
     required init?(coder: NSCoder) { fatalError() }
     @objc private func record() { recording = true; title = "Jetzt Tasten drücken…"; window?.makeFirstResponder(self) }
