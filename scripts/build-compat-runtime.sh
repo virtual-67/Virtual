@@ -58,23 +58,14 @@ fi
 echo "==> Kandidat $CANDIDATE (Klon von runtime/)…"
 rm -rf "$CANDIDATE"
 cp -cR "$ROOT/runtime" "$CANDIDATE"
-replaced=0
+# Refresh the whole completed build. Deployment-target checks alone cannot
+# distinguish a current driver from an older implementation targeting macOS 13.
+"$ROOT/scripts/install-candidate-wine.sh" "$COMPAT" "$CANDIDATE" >>"$LOG" 2>&1
 while IFS= read -r -d '' f; do
-    m="$(minos "$f")"; [ -n "$m" ] && newer "$m" || continue
-    rel="${f#$CANDIDATE/wine-build/}"; name="$(basename "$f")"; src=""
-    case "$rel" in
-        lib/wine/x86_64-unix/wine) src="$COMPAT/loader/wine" ;;
-        lib/wine/x86_64-unix/*.so) src="$(find "$COMPAT/dlls" -maxdepth 2 -name "$name" -type f | head -1)" ;;
-        bin/wineserver) src="$COMPAT/server/wineserver" ;;
-        bin/wine) src="$COMPAT/tools/wine/wine" ;;
-        bin/*) src="$(find "$COMPAT/tools" -maxdepth 2 -name "$name" -type f | head -1)" ;;
+    case "$(file -b "$f")" in
+        *Mach-O*) codesign -f -s - "$f" >/dev/null 2>&1 ;;
     esac
-    case "$name" in winemetal.so) continue ;; esac   # DXMT (eigener Build, braucht ohnehin macOS 15)
-    [ -n "$src" ] && [ -f "$src" ] || { echo "Kein neu gebautes Gegenstück für $rel" >&2; exit 1; }
-    rm -f "$f"; cp "$src" "$f"; codesign -f -s - "$f" >/dev/null 2>&1
-    replaced=$((replaced + 1))
 done < <(find "$CANDIDATE/wine-build" -type f \( -name '*.so' -o -perm -u+x \) -print0)
-echo "    ersetzt: $replaced Dateien"
 # Wie scripts/bundle-gstreamer.sh: winegstreamer.so findet das gebündelte GStreamer unter lib/gst.
 GSO="$CANDIDATE/wine-build/lib/wine/x86_64-unix/winegstreamer.so"
 if [ -f "$GSO" ] && ! otool -l "$GSO" | grep -q "@loader_path/../../gst"; then

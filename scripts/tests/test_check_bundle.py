@@ -1,5 +1,6 @@
 """A passing receipt must identify exact portable bundle bytes."""
 import importlib.util
+import shutil
 from pathlib import Path
 import tempfile
 import unittest
@@ -54,6 +55,22 @@ class BundleIdentityTests(unittest.TestCase):
             (root/'Contents/MacOS/Virtual').write_bytes(b'launcher')
             with self.assertRaisesRegex(ValueError, 'Unvollständiges'):
                 gate.require_bundle(root)
+
+    def test_current_engine_scripts_are_accepted_and_stale_preparation_is_rejected(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            engine = Path(temporary)
+            for relative in ('scripts/init-prefix.sh', 'scripts/prepare-room.py',
+                             'scripts/setup-dotnet48.sh', 'scripts/setup-webview2.sh',
+                             'scripts/setup-dependencies.sh', 'scripts/install-dotnet-runtime.py',
+                             'support/runtime-baseline.json', 'support/components.lock.json',
+                             'setup-graphics.sh'):
+                target = engine / relative
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(gate.ROOT / relative, target)
+            gate.require_current_engine_scripts(engine)
+            (engine / 'scripts/prepare-room.py').write_text('old preparation implementation')
+            with self.assertRaisesRegex(ValueError, 'scripts/prepare-room.py'):
+                gate.require_current_engine_scripts(engine)
 
     def test_failed_retry_invalidates_previous_success_receipt(self):
         with tempfile.TemporaryDirectory() as temporary:
