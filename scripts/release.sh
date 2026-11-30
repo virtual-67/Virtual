@@ -17,7 +17,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 VERSION="${1:?Aufruf: scripts/release.sh <version> [notizen]}"
 NOTES="${2:-}"
-REPO=nyra-grz/Virtual
+REPO=virtual-67/Virtual
 cd "$ROOT"
 
 [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Version im Format 1.2.3 angeben."; exit 1; }

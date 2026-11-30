@@ -87,7 +87,7 @@ in Terminal: `xattr -dr com.apple.quarantine /Applications/Virtual.app`.
 For development, the source checkout is expected at `~/WinMac_Virtual`:
 
 ```bash
-git clone https://github.com/nyra-grz/Virtual.git ~/WinMac_Virtual
+git clone https://github.com/virtual-67/Virtual.git ~/WinMac_Virtual
 cd ~/WinMac_Virtual
 
 # 1) Create the runtime from an existing Wine installation
@@ -339,7 +339,7 @@ and no opt-in room profile. Preparation may take several minutes the first time.
 ## Updates
 
 On launch (at most once a day) the app checks
-[Releases](https://github.com/nyra-grz/Virtual/releases) for a newer version; you
+[Releases](https://github.com/virtual-67/Virtual/releases) for a newer version; you
 can also check manually via **Virtual → Nach Updates suchen…** (Check for updates).
 It only **suggests** the update – nothing is installed until you click
 "Jetzt aktualisieren" (Update now). The update downloads the complete app archive,

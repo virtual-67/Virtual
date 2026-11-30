@@ -51,10 +51,10 @@ final class UpdaterTests: XCTestCase {
     }
 
     func testPublicReleaseRedirectNeedsNoGitHubAPI() throws {
-        XCTAssertEqual(try Updater.versionFromReleasePage(URL(string: "https://github.com/nyra-grz/Virtual/releases/tag/v0.9.7")!), "0.9.7")
+        XCTAssertEqual(try Updater.versionFromReleasePage(URL(string: "https://github.com/virtual-67/Virtual/releases/tag/v0.9.7")!), "0.9.7")
         XCTAssertThrowsError(try Updater.versionFromReleasePage(URL(string: "https://github.com/login")!))
-        XCTAssertThrowsError(try Updater.versionFromReleasePage(URL(string: "https://example.com/nyra-grz/Virtual/releases/tag/v0.9.7")!))
-        XCTAssertThrowsError(try Updater.versionFromReleasePage(URL(string: "https://github.com/nyra-grz/Virtual/releases/tag/preview")!))
+        XCTAssertThrowsError(try Updater.versionFromReleasePage(URL(string: "https://example.com/virtual-67/Virtual/releases/tag/v0.9.7")!))
+        XCTAssertThrowsError(try Updater.versionFromReleasePage(URL(string: "https://github.com/virtual-67/Virtual/releases/tag/preview")!))
     }
 
     func testSameEngineIsClonedWithoutDownload() throws {

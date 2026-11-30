@@ -9,7 +9,7 @@ import CryptoKit
 /// (init-prefix.sh, setup-graphics.sh …) per `git pull --ff-only` mit.
 final class Updater {
     static let shared = Updater()
-    static let repo = "nyra-grz/Virtual"
+    static let repo = "virtual-67/Virtual"
     /// Abstand der automatischen Prüfungen, solange Virtual läuft.
     static let checkInterval: TimeInterval = 4 * 3600
 
