@@ -48,3 +48,4 @@
 0043-Virtual-0044-winemac-stay-active-in-background.patch
 0044-Virtual-0045-input-desktop-restoration.patch
 0045-Virtual-0046-macdrv-destroy-window-lock-order.patch
+0046-Virtual-0047-macdrv-kiosk-keyboard-focus.patch

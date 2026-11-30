@@ -14,6 +14,7 @@ final class BrowserOverlay: NSObject {
     private var hotkey: EventHotKeyRef?
     private var handler: EventHandlerRef?
     private var panel: OverlayPanel?
+    private weak var previousApp: NSRunningApplication?
 
     private override init() {
         super.init()
@@ -71,6 +72,9 @@ final class BrowserOverlay: NSObject {
     }
 
     func show() {
+        if let front = NSWorkspace.shared.frontmostApplication, front.processIdentifier != getpid() {
+            previousApp = front
+        }
         let panel = self.panel ?? OverlayPanel()
         self.panel = panel
         panel.orderFrontRegardless()
@@ -81,7 +85,12 @@ final class BrowserOverlay: NSObject {
 
     func hide() {
         panel?.watchDrags(false)
+        panel?.resignKey()
         panel?.orderOut(nil)
+        if let prev = previousApp, !prev.isTerminated {
+            prev.activate(options: [])
+        }
+        previousApp = nil
     }
 }
 
@@ -489,17 +498,33 @@ final class OverlayPanel: NSPanel, WKNavigationDelegate, WKUIDelegate, NSTextFie
         bar.alignment = .centerY
         bar.edgeInsets = NSEdgeInsets(top: 0, left: 78, bottom: 0, right: 12)
 
+        let chrome = NSVisualEffectView()
+        chrome.material = .titlebar
+        chrome.blendingMode = .behindWindow
+        chrome.state = .active
+        chrome.translatesAutoresizingMaskIntoConstraints = false
+        let sep = HairlineView()
+
         let content = NSView()
         bar.translatesAutoresizingMaskIntoConstraints = false
         web.translatesAutoresizingMaskIntoConstraints = false
-        content.addSubview(bar)
+        content.addSubview(chrome)
+        chrome.addSubview(bar)
+        content.addSubview(sep)
         content.addSubview(web)
         NSLayoutConstraint.activate([
-            bar.topAnchor.constraint(equalTo: content.topAnchor, constant: 4),
-            bar.leadingAnchor.constraint(equalTo: content.leadingAnchor),
-            bar.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            chrome.topAnchor.constraint(equalTo: content.topAnchor),
+            chrome.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            chrome.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            chrome.heightAnchor.constraint(equalToConstant: 38),
+            bar.leadingAnchor.constraint(equalTo: chrome.leadingAnchor),
+            bar.trailingAnchor.constraint(equalTo: chrome.trailingAnchor),
+            bar.centerYAnchor.constraint(equalTo: chrome.centerYAnchor),
             bar.heightAnchor.constraint(equalToConstant: 30),
-            web.topAnchor.constraint(equalTo: bar.bottomAnchor, constant: 4),
+            sep.topAnchor.constraint(equalTo: chrome.bottomAnchor),
+            sep.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            sep.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            web.topAnchor.constraint(equalTo: sep.bottomAnchor),
             web.leadingAnchor.constraint(equalTo: content.leadingAnchor),
             web.trailingAnchor.constraint(equalTo: content.trailingAnchor),
             web.bottomAnchor.constraint(equalTo: content.bottomAnchor)

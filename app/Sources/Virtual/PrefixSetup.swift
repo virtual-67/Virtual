@@ -14,6 +14,14 @@ final class PrefixSetup {
             }
         }
     }
+    enum UpdateState: Equatable {
+        case ready
+        case running(percent: Int, step: String?)
+        case preparingGamesEngine
+        case waitingForApps
+        case pending
+    }
+
     static let didLog = Notification.Name("Virtual.prefix.didLog")
     static let didFinish = Notification.Name("Virtual.prefix.didFinish")
     static let didChange = Notification.Name("Virtual.prefix.didChange")
@@ -23,6 +31,16 @@ final class PrefixSetup {
     private static var gamesEngineCallbacks: [(Error?) -> Void] = []
     static var hasRunning: Bool { !active.isEmpty }
     static func current(in room: Room) -> PrefixSetup? { active[room.id] }
+
+    static func updateState(for room: Room) -> UpdateState {
+        if let job = active[room.id] {
+            return .running(percent: job.progress.percent, step: job.progress.currentStep)
+        }
+        if isPrepared(room) { return .ready }
+        if !gamesEngineCallbacks.isEmpty { return .preparingGamesEngine }
+        if waiting[room.id] != nil || roomHasUserProcesses(room) { return .waitingForApps }
+        return .pending
+    }
 
     private static func roomHasUserProcesses(_ room: Room) -> Bool {
         if Launcher.shared.hasRunningProcesses(in: room) { return true }
@@ -76,18 +94,22 @@ final class PrefixSetup {
     }
 
     private static func waitUntilIdle(_ room: Room, completion: @escaping (Error?) -> Void) {
+        let wasWaiting = waiting[room.id] != nil
         waiting[room.id, default: []].append(completion)
+        if !wasWaiting { NotificationCenter.default.post(name: Self.didChange, object: nil) }
         guard waitTimers[room.id] == nil else { return }
         waitTimers[room.id] = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { timer in
             guard !roomHasUserProcesses(room), !Updater.shared.isInstalling else { return }
             timer.invalidate()
             waitTimers[room.id] = nil
             let callbacks = waiting.removeValue(forKey: room.id) ?? []
+            NotificationCenter.default.post(name: Self.didChange, object: nil)
             prepare(room) { error in callbacks.forEach { $0(error) } }
         }
     }
 
     private static func prepareGamesEngineWhenIdle() {
+        NotificationCenter.default.post(name: Self.didChange, object: nil)
         guard !GamesEngine.isInUse, !Updater.shared.isInstalling else {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { prepareGamesEngineWhenIdle() }
             return
@@ -97,6 +119,7 @@ final class PrefixSetup {
             DispatchQueue.main.async {
                 let callbacks = gamesEngineCallbacks
                 gamesEngineCallbacks.removeAll()
+                NotificationCenter.default.post(name: Self.didChange, object: nil)
                 callbacks.forEach { $0(error) }
             }
         }

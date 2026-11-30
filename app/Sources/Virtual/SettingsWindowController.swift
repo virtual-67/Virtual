@@ -1,99 +1,257 @@
 import AppKit
 
-/// User preferences never change the Windows features available in a room.
+/// Benutzereinstellungen im nativen macOS-Systemeinstellungen-Stil (gruppierte Karten, NSSwitch).
 final class SettingsWindowController: NSWindowController {
     static let shared = SettingsWindowController()
 
-    private var autoUpdateBox: NSButton!
-    private var overlayBox: NSButton!
-    private var hudBox: NSButton!
-    private var cleanupBox: NSButton!
+    private var autoUpdateSwitch: NSSwitch!
+    private var overlaySwitch: NSSwitch!
+    private var hudSwitch: NSSwitch!
+    private var cleanupSwitch: NSSwitch!
     private var shortcutRecorder: ShortcutRecorder!
-    private var browserBox: NSButton!
+    private var browserSwitch: NSSwitch!
     private var browserRecorder: ShortcutRecorder!
 
     convenience init() {
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 570, height: 680),
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 580, height: 660),
                               styleMask: [.titled, .closable], backing: .buffered, defer: false)
         window.title = "Einstellungen"
+        window.titlebarAppearsTransparent = false
+        window.contentView = CanvasView()
         self.init(window: window)
         build()
     }
 
     private func build() {
         guard let root = window?.contentView else { return }
+
+        let scroll = NSScrollView()
+        scroll.drawsBackground = false
+        scroll.hasVerticalScroller = true
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+
+        let doc = FlippedSettingsView()
+        doc.translatesAutoresizingMaskIntoConstraints = false
+        scroll.documentView = doc
+
         let stack = NSStackView()
         stack.orientation = .vertical
         stack.alignment = .leading
-        stack.spacing = 14
+        stack.spacing = 18
         stack.translatesAutoresizingMaskIntoConstraints = false
-        root.addSubview(stack)
+        doc.addSubview(stack)
 
-        func explanation(_ text: String) -> NSTextField {
-            let field = NSTextField(wrappingLabelWithString: text)
-            field.font = .systemFont(ofSize: 12)
-            field.textColor = .secondaryLabelColor
-            field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-            return field
+        // Kopfbereich: gemeinsame Windows-Basis
+        let headerCard = CardView(radius: 14)
+        headerCard.fill = NSColor.controlAccentColor.withAlphaComponent(0.08)
+        headerCard.border = NSColor.controlAccentColor.withAlphaComponent(0.22)
+        let headerTitle = NSTextField(labelWithString: "Eine Windows-Basis für alle Räume")
+        headerTitle.font = .systemFont(ofSize: 13.5, weight: .semibold)
+        let headerDesc = NSTextField(wrappingLabelWithString: "Räume trennen Programme und Dateien. Laufzeiten, Systemfunktionen und Grafik werden für alle Räume gemeinsam verwaltet und bei Updates automatisch angeglichen.")
+        headerDesc.font = .systemFont(ofSize: 11.5)
+        headerDesc.textColor = .secondaryLabelColor
+        headerDesc.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let headerTexts = NSStackView(views: [headerTitle, headerDesc])
+        headerTexts.orientation = .vertical
+        headerTexts.alignment = .leading
+        headerTexts.spacing = 2
+        let headerRow = NSStackView(views: [symbolBadge("square.stack.3d.up.fill", tint: .controlAccentColor, size: 34, pointSize: 16), headerTexts])
+        headerRow.spacing = 12
+        headerRow.alignment = .centerY
+        headerRow.translatesAutoresizingMaskIntoConstraints = false
+        headerCard.addSubview(headerRow)
+        NSLayoutConstraint.activate([
+            headerRow.leadingAnchor.constraint(equalTo: headerCard.leadingAnchor, constant: 14),
+            headerRow.trailingAnchor.constraint(equalTo: headerCard.trailingAnchor, constant: -14),
+            headerRow.topAnchor.constraint(equalTo: headerCard.topAnchor, constant: 12),
+            headerRow.bottomAnchor.constraint(equalTo: headerCard.bottomAnchor, constant: -12)
+        ])
+        stack.addArrangedSubview(headerCard)
+        headerCard.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+
+        // Hilfsfunktionen für macOS-Systemeinstellungen-Gruppen
+        func makeSwitch(_ on: Bool, label: String) -> NSSwitch {
+            let sw = NSSwitch()
+            sw.state = on ? .on : .off
+            sw.setAccessibilityLabel(label)
+            return sw
         }
-        let title = NSTextField(labelWithString: "Eine Windows-Basis für alle Räume")
-        title.font = .systemFont(ofSize: 15, weight: .semibold)
-        stack.addArrangedSubview(title)
-        stack.addArrangedSubview(explanation("Räume trennen Programme und Dateien. Laufzeiten, Systemfunktionen und Grafik werden für alle Räume gemeinsam von Virtual verwaltet und bei Updates automatisch angeglichen."))
 
-        autoUpdateBox = NSButton(checkboxWithTitle: "Automatisch nach Updates suchen", target: nil, action: nil)
-        autoUpdateBox.state = Settings.shared.autoUpdate ? .on : .off
-        stack.addArrangedSubview(autoUpdateBox)
+        func settingRow(symbol: String, tint: NSColor, title: String, subtitle: String? = nil, control: NSView) -> NSView {
+            let badge = symbolBadge(symbol, tint: tint, size: 26, pointSize: 12.5)
+            let name = NSTextField(labelWithString: title)
+            name.font = .systemFont(ofSize: 13, weight: .medium)
+            name.lineBreakMode = .byTruncatingTail
+            var labelViews: [NSView] = [name]
+            if let subtitle {
+                let sub = NSTextField(wrappingLabelWithString: subtitle)
+                sub.font = .systemFont(ofSize: 11.5)
+                sub.textColor = .secondaryLabelColor
+                sub.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+                labelViews.append(sub)
+            }
+            let textStack = NSStackView(views: labelViews)
+            textStack.orientation = .vertical
+            textStack.alignment = .leading
+            textStack.spacing = 2
+            textStack.setContentHuggingPriority(.defaultLow, for: .horizontal)
+            control.setContentHuggingPriority(.required, for: .horizontal)
 
-        overlayBox = NSButton(checkboxWithTitle: "Kiosk-Apps als Overlay über anderen Apps", target: nil, action: nil)
-        overlayBox.state = Settings.shared.overlayEnabled ? .on : .off
-        stack.addArrangedSubview(overlayBox)
+            let row = NSStackView(views: [badge, textStack, control])
+            row.orientation = .horizontal
+            row.alignment = .centerY
+            row.spacing = 12
+            row.translatesAutoresizingMaskIntoConstraints = false
+
+            let container = NSView()
+            container.translatesAutoresizingMaskIntoConstraints = false
+            container.addSubview(row)
+            NSLayoutConstraint.activate([
+                row.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 14),
+                row.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -14),
+                row.topAnchor.constraint(equalTo: container.topAnchor, constant: 10),
+                row.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -10)
+            ])
+            return container
+        }
+
+        func addGroup(title: String, rows: [NSView]) {
+            let group = NSStackView()
+            group.orientation = .vertical
+            group.alignment = .leading
+            group.spacing = 6
+
+            let heading = NSTextField(labelWithString: title)
+            heading.font = .systemFont(ofSize: 12, weight: .semibold)
+            heading.textColor = .secondaryLabelColor
+            group.addArrangedSubview(heading)
+
+            let card = CardView(radius: 14)
+            card.fill = .controlBackgroundColor
+            card.border = NSColor.separatorColor.withAlphaComponent(0.6)
+            let list = NSStackView()
+            list.orientation = .vertical
+            list.alignment = .leading
+            list.spacing = 0
+            list.translatesAutoresizingMaskIntoConstraints = false
+            for (idx, row) in rows.enumerated() {
+                list.addArrangedSubview(row)
+                row.widthAnchor.constraint(equalTo: list.widthAnchor).isActive = true
+                if idx < rows.count - 1 {
+                    let sepWrap = NSView()
+                    sepWrap.translatesAutoresizingMaskIntoConstraints = false
+                    let sep = HairlineView()
+                    sepWrap.addSubview(sep)
+                    NSLayoutConstraint.activate([
+                        sep.leadingAnchor.constraint(equalTo: sepWrap.leadingAnchor, constant: 52),
+                        sep.trailingAnchor.constraint(equalTo: sepWrap.trailingAnchor, constant: -14),
+                        sep.topAnchor.constraint(equalTo: sepWrap.topAnchor),
+                        sep.bottomAnchor.constraint(equalTo: sepWrap.bottomAnchor)
+                    ])
+                    list.addArrangedSubview(sepWrap)
+                    sepWrap.widthAnchor.constraint(equalTo: list.widthAnchor).isActive = true
+                }
+            }
+            card.addSubview(list)
+            NSLayoutConstraint.activate([
+                list.leadingAnchor.constraint(equalTo: card.leadingAnchor),
+                list.trailingAnchor.constraint(equalTo: card.trailingAnchor),
+                list.topAnchor.constraint(equalTo: card.topAnchor),
+                list.bottomAnchor.constraint(equalTo: card.bottomAnchor)
+            ])
+            group.addArrangedSubview(card)
+            card.widthAnchor.constraint(equalTo: group.widthAnchor).isActive = true
+
+            stack.addArrangedSubview(group)
+            group.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+        }
+
+        // Gruppe 1: Overlays & Kiosk
+        overlaySwitch = makeSwitch(Settings.shared.overlayEnabled, label: "Kiosk-Apps als Overlay")
         shortcutRecorder = ShortcutRecorder()
-        let shortcutLabel = NSTextField(labelWithString: "Verkleinern / Vergrößern:")
-        let shortcutRow = NSStackView(views: [shortcutLabel, shortcutRecorder])
-        shortcutRow.spacing = 12
-        shortcutRow.alignment = .centerY
-        stack.addArrangedSubview(shortcutRow)
-
-        browserBox = NSButton(checkboxWithTitle: "Browser als Overlay über allen Fenstern", target: nil, action: nil)
-        browserBox.state = Settings.shared.browserOverlayEnabled ? .on : .off
-        stack.addArrangedSubview(browserBox)
+        browserSwitch = makeSwitch(Settings.shared.browserOverlayEnabled, label: "Browser als Overlay")
         browserRecorder = ShortcutRecorder(shortcut: Settings.shared.browserOverlayShortcut,
                                            label: "Tastenkombination für das Browser-Overlay")
-        let browserLabel = NSTextField(labelWithString: "Ein- / Ausblenden:")
-        let browserRow = NSStackView(views: [browserLabel, browserRecorder])
-        browserRow.spacing = 12
-        browserRow.alignment = .centerY
-        stack.addArrangedSubview(browserRow)
-        stack.addArrangedSubview(explanation("Bleibt auch über Spielen im Vollbild oben und funktioniert, wenn Virtual im Hintergrund läuft. Die Durchsichtigkeit stellst du direkt im Browser ein."))
+        addGroup(title: "Kiosk & Browser-Overlay", rows: [
+            settingRow(symbol: "rectangle.inset.filled", tint: .systemIndigo,
+                       title: "Kiosk-Apps als Overlay über anderen Apps",
+                       subtitle: "Vollbild-Kiosk-Programme lassen sich per Tastenkombination verkleinern.",
+                       control: overlaySwitch),
+            settingRow(symbol: "command", tint: .systemGray,
+                       title: "Kiosk verkleinern / vergrößern",
+                       control: shortcutRecorder),
+            settingRow(symbol: "globe", tint: .systemBlue,
+                       title: "Browser als Overlay über allen Fenstern",
+                       subtitle: "Bleibt auch über Vollbild-Spielen und Kiosk-Apps oben. Durchsichtigkeit direkt im Browser einstellbar.",
+                       control: browserSwitch),
+            settingRow(symbol: "keyboard", tint: .systemGray,
+                       title: "Browser ein- / ausblenden",
+                       control: browserRecorder),
+        ])
 
-        hudBox = NSButton(checkboxWithTitle: "Leistungsanzeige (FPS) in Spielen einblenden", target: nil, action: nil)
-        hudBox.state = Settings.shared.metalHUD ? .on : .off
-        stack.addArrangedSubview(hudBox)
-        stack.addArrangedSubview(explanation("Gilt für alle gestarteten Programme ab ihrem nächsten Start."))
+        // Gruppe 2: Leistung & Pflege
+        hudSwitch = makeSwitch(Settings.shared.metalHUD, label: "Leistungsanzeige (FPS)")
+        cleanupSwitch = makeSwitch(Settings.shared.autoCleanup, label: "Leerlaufende Räume automatisch beenden")
+        autoUpdateSwitch = makeSwitch(Settings.shared.autoUpdate, label: "Automatisch nach Updates suchen")
+        addGroup(title: "Leistung & Wartung", rows: [
+            settingRow(symbol: "gauge.with.dots.needle.67percent", tint: .systemOrange,
+                       title: "Leistungsanzeige (FPS) in Spielen",
+                       subtitle: "Zeigt Apples Metal-HUD ab dem nächsten Start.",
+                       control: hudSwitch),
+            settingRow(symbol: "leaf.fill", tint: .systemGreen,
+                       title: "Leerlaufende Räume automatisch beenden",
+                       subtitle: "Beendet verwaiste Hintergrundprozesse nach fünf Minuten ohne offene Fenster.",
+                       control: cleanupSwitch),
+            settingRow(symbol: "arrow.triangle.2.circlepath", tint: .systemTeal,
+                       title: "Automatisch nach Updates suchen",
+                       subtitle: "Prüft beim Start und alle vier Stunden auf neue Virtual-Versionen.",
+                       control: autoUpdateSwitch),
+        ])
 
-        cleanupBox = NSButton(checkboxWithTitle: "Leerlaufende Räume automatisch beenden", target: nil, action: nil)
-        cleanupBox.state = Settings.shared.autoCleanup ? .on : .off
-        stack.addArrangedSubview(cleanupBox)
-        stack.addArrangedSubview(explanation("Wenn keine App und kein Fenster mehr offen sind, beendet Virtual übrig gebliebene Hintergrundprozesse nach fünf Minuten."))
-
+        // Untere Aktionsleiste
+        let bottomSep = HairlineView()
+        let cancel = NSButton(title: "Abbrechen", target: self, action: #selector(cancelAndClose))
+        cancel.keyEquivalent = "\u{1b}"
+        cancel.bezelStyle = .rounded
         let save = NSButton(title: "Sichern", target: self, action: #selector(saveAndClose))
         save.keyEquivalent = "\r"
         save.bezelStyle = .rounded
-        save.translatesAutoresizingMaskIntoConstraints = false
-        root.addSubview(save)
+        save.bezelColor = .controlAccentColor
+        let actions = NSStackView(views: [cancel, save])
+        actions.spacing = 10
+        actions.translatesAutoresizingMaskIntoConstraints = false
+
+        root.addSubview(scroll)
+        root.addSubview(bottomSep)
+        root.addSubview(actions)
+
         NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 20),
-            stack.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -20),
-            stack.topAnchor.constraint(equalTo: root.topAnchor, constant: 20),
-            stack.bottomAnchor.constraint(lessThanOrEqualTo: save.topAnchor, constant: -20),
-            save.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -20),
-            save.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -20)
+            scroll.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            scroll.topAnchor.constraint(equalTo: root.topAnchor),
+            scroll.bottomAnchor.constraint(equalTo: bottomSep.topAnchor),
+
+            doc.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor),
+            stack.leadingAnchor.constraint(equalTo: doc.leadingAnchor, constant: 20),
+            stack.trailingAnchor.constraint(equalTo: doc.trailingAnchor, constant: -20),
+            stack.topAnchor.constraint(equalTo: doc.topAnchor, constant: 18),
+            stack.bottomAnchor.constraint(equalTo: doc.bottomAnchor, constant: -18),
+
+            bottomSep.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            bottomSep.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            bottomSep.bottomAnchor.constraint(equalTo: actions.topAnchor, constant: -12),
+
+            actions.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -20),
+            actions.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -14)
         ])
     }
 
+    @objc private func cancelAndClose() {
+        window?.performClose(nil)
+    }
+
     @objc private func saveAndClose() {
-        if overlayBox.state == .on, browserBox.state == .on,
+        if overlaySwitch.state == .on, browserSwitch.state == .on,
            shortcutRecorder.shortcut.key == browserRecorder.shortcut.key,
            shortcutRecorder.shortcut.modifiers == browserRecorder.shortcut.modifiers {
             let alert = NSAlert()
@@ -105,8 +263,8 @@ final class SettingsWindowController: NSWindowController {
         OverlayController.shared.unregisterShortcut()
         BrowserOverlay.shared.unregisterShortcut()
         do {
-            if overlayBox.state == .on { try OverlayController.shared.configure(shortcutRecorder.shortcut) }
-            if browserBox.state == .on { try BrowserOverlay.shared.configure(browserRecorder.shortcut) }
+            if overlaySwitch.state == .on { try OverlayController.shared.configure(shortcutRecorder.shortcut) }
+            if browserSwitch.state == .on { try BrowserOverlay.shared.configure(browserRecorder.shortcut) }
         } catch {
             OverlayController.shared.unregisterShortcut()
             BrowserOverlay.shared.unregisterShortcut()
@@ -115,15 +273,19 @@ final class SettingsWindowController: NSWindowController {
             NSAlert(error: error).runModal()
             return
         }
-        Settings.shared.autoUpdate = autoUpdateBox.state == .on
-        Settings.shared.overlayEnabled = overlayBox.state == .on
-        Settings.shared.metalHUD = hudBox.state == .on
-        Settings.shared.autoCleanup = cleanupBox.state == .on
+        Settings.shared.autoUpdate = autoUpdateSwitch.state == .on
+        Settings.shared.overlayEnabled = overlaySwitch.state == .on
+        Settings.shared.metalHUD = hudSwitch.state == .on
+        Settings.shared.autoCleanup = cleanupSwitch.state == .on
         Settings.shared.overlayShortcut = shortcutRecorder.shortcut
         OverlayController.shared.update()
-        Settings.shared.browserOverlayEnabled = browserBox.state == .on
+        Settings.shared.browserOverlayEnabled = browserSwitch.state == .on
         Settings.shared.browserOverlayShortcut = browserRecorder.shortcut
         BrowserOverlay.shared.update()
         window?.performClose(nil)
     }
+}
+
+private final class FlippedSettingsView: NSView {
+    override var isFlipped: Bool { true }
 }
