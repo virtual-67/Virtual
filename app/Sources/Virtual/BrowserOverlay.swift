@@ -120,7 +120,7 @@ final class OverlayPanel: NSPanel, WKNavigationDelegate, WKUIDelegate, NSTextFie
     private var lastExternalDragMoveAt: TimeInterval = 0
     private let address = NSTextField()
     private let addressIcon = NSImageView()
-    private let opacity = NSSlider(value: 1, minValue: 0.2, maxValue: 1, target: nil, action: nil)
+    private let opacity = NSSlider(value: 1, minValue: 0.05, maxValue: 1, target: nil, action: nil)
     private let back = NSButton()
     private let forward = NSButton()
 
