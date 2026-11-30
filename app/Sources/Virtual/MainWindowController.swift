@@ -1,17 +1,26 @@
 import AppKit
 import UniformTypeIdentifiers
 
-/// Native Source List, Liquid-Glass-Statusleiste und klar strukturierte Detailansichten.
+/// Abschnittskopf der Seitenleiste („Räume“), wie „Favoriten“ im Finder.
+private final class SidebarHeader: NSObject {
+    let title: String
+    init(_ title: String) { self.title = title }
+}
+
+/// Seitenleiste mit Räumen und Apps, Inhaltsseiten im Stil von Spiele/App Store,
+/// Liquid Glass nur auf der schwebenden Steuerleiste.
 final class MainWindowController: NSWindowController, NSOutlineViewDataSource, NSOutlineViewDelegate,
                                   NSToolbarDelegate, NSMenuDelegate, NSWindowDelegate, NSSearchFieldDelegate {
     private let split = NSSplitViewController()
     private let outline = NSOutlineView()
+    private let roomsHeader = SidebarHeader("Räume")
     private let detail = NSStackView()
     private let contentScroll = NSScrollView()
-    private let contentRoot = CanvasView()
+    private let contentRoot = CanvasView(color: .controlBackgroundColor)
     private let banner = NSTextField(wrappingLabelWithString: "")
     private var bannerCard: CardView?
     private var runningDock: RunningDockBar?
+    private weak var backToolbarItem: NSToolbarItem?
     private var importController: ProgramImportWindowController?
     private var selected: AnyObject?
     private var searchQuery = ""
@@ -25,23 +34,28 @@ final class MainWindowController: NSWindowController, NSOutlineViewDataSource, N
     private var visibleLog: NSTextView?
     /// Spalten der Kachelraster beim letzten Aufbau; ändert sich die Fensterbreite, wird neu aufgebaut.
     private var renderedColumns = 0
+    private var contentWidth: CGFloat { contentScroll.documentView?.frame.width ?? 0 }
     private var columns: Int {
-        let w = contentScroll.documentView?.frame.width ?? 0
-        if w >= 960 { return 4 }
-        if w >= 620 { return 3 }
-        return 2
+        let w = contentWidth
+        if w >= 980 { return 4 }
+        if w >= 640 { return 3 }
+        if w >= 400 { return 2 }
+        return 1
     }
     private var room: Room { (selected as? Program)?.room ?? (selected as? Room) ?? RoomStore.shared.defaultRoom }
     private var program: Program? { selected as? Program }
     private static let addItem = NSToolbarItem.Identifier("add")
+    private static let backItem = NSToolbarItem.Identifier("back")
     private static let searchItem = NSToolbarItem.Identifier("search")
     private static let settingsItem = NSToolbarItem.Identifier("settings")
+    private static let margin: CGFloat = 28
 
     convenience init() {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1080, height: 740),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                               backing: .buffered, defer: false)
         window.title = "Virtual"
+        window.titleVisibility = .hidden
         window.minSize = NSSize(width: 820, height: 540)
         window.toolbarStyle = .unified
         window.isReleasedWhenClosed = false
@@ -77,6 +91,7 @@ final class MainWindowController: NSWindowController, NSOutlineViewDataSource, N
         let sidebar = NSViewController()
         let sidebarScroll = NSScrollView()
         sidebarScroll.hasVerticalScroller = true
+        sidebarScroll.autohidesScrollers = true
         sidebarScroll.drawsBackground = false
         sidebar.view = sidebarScroll
         let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("name"))
@@ -84,8 +99,8 @@ final class MainWindowController: NSWindowController, NSOutlineViewDataSource, N
         outline.outlineTableColumn = column
         outline.headerView = nil
         outline.style = .sourceList
-        outline.rowSizeStyle = .medium
-        outline.rowHeight = 34
+        outline.rowSizeStyle = .default
+        outline.floatsGroupRows = false
         outline.dataSource = self
         outline.delegate = self
         outline.target = self
@@ -107,6 +122,7 @@ final class MainWindowController: NSWindowController, NSOutlineViewDataSource, N
         let scroll = contentScroll
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
         scroll.automaticallyAdjustsContentInsets = true
         scroll.translatesAutoresizingMaskIntoConstraints = false
         let document = DropDocumentView()
@@ -124,56 +140,54 @@ final class MainWindowController: NSWindowController, NSOutlineViewDataSource, N
         scroll.documentView = document
         detail.orientation = .vertical
         detail.alignment = .leading
-        detail.spacing = 20
+        detail.spacing = 12
         detail.translatesAutoresizingMaskIntoConstraints = false
         document.addSubview(detail)
 
-        // Dezentes Hinweis-Banner für neu gefundene Apps
-        let bannerBox = CardView(radius: 12)
-        bannerBox.fill = NSColor.controlAccentColor.withAlphaComponent(0.08)
-        bannerBox.border = NSColor.controlAccentColor.withAlphaComponent(0.24)
-        banner.font = .systemFont(ofSize: 12, weight: .medium)
+        // Hinweis auf neu gefundene Apps: ruhige Zeile über dem Inhalt, schließbar.
+        let bannerBox = CardView(radius: 10)
+        banner.font = Typo.body
         banner.textColor = .labelColor
         banner.setAccessibilityIdentifier("discoveryBanner")
-        let sparkle = NSImageView()
-        sparkle.image = NSImage(systemSymbolName: "sparkles", accessibilityDescription: nil)?
-            .withSymbolConfiguration(.init(pointSize: 13, weight: .semibold))
-        sparkle.contentTintColor = .controlAccentColor
-        sparkle.setContentHuggingPriority(.required, for: .horizontal)
-        let bannerRow = NSStackView(views: [sparkle, banner])
-        bannerRow.spacing = 8
+        banner.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let bannerIcon = symbolView("app.badge", pointSize: 15, color: .controlAccentColor)
+        let close = NSButton(image: NSImage(systemSymbolName: "xmark", accessibilityDescription: "Hinweis schließen")!,
+                             target: self, action: #selector(hideBanner))
+        close.isBordered = false
+        close.contentTintColor = .secondaryLabelColor
+        close.setContentHuggingPriority(.required, for: .horizontal)
+        let bannerRow = NSStackView(views: [bannerIcon, banner, close])
+        bannerRow.spacing = 10
         bannerRow.alignment = .centerY
-        bannerRow.translatesAutoresizingMaskIntoConstraints = false
         bannerBox.addSubview(bannerRow)
-        NSLayoutConstraint.activate([
-            bannerRow.leadingAnchor.constraint(equalTo: bannerBox.leadingAnchor, constant: 12),
-            bannerRow.trailingAnchor.constraint(equalTo: bannerBox.trailingAnchor, constant: -12),
-            bannerRow.topAnchor.constraint(equalTo: bannerBox.topAnchor, constant: 8),
-            bannerRow.bottomAnchor.constraint(equalTo: bannerBox.bottomAnchor, constant: -8)
-        ])
+        pin(bannerRow, to: bannerBox, insets: NSEdgeInsets(top: 9, left: 12, bottom: 9, right: 10))
         bannerBox.isHidden = true
         bannerCard = bannerBox
 
         let layout = NSStackView(views: [bannerBox, scroll])
         layout.orientation = .vertical
         layout.alignment = .leading
-        layout.spacing = 10
+        layout.spacing = 8
         layout.translatesAutoresizingMaskIntoConstraints = false
         contentRoot.addSubview(layout)
         NSLayoutConstraint.activate([
             scroll.widthAnchor.constraint(equalTo: layout.widthAnchor),
-            bannerBox.widthAnchor.constraint(equalTo: layout.widthAnchor),
-            layout.leadingAnchor.constraint(equalTo: contentRoot.leadingAnchor, constant: 26),
-            layout.trailingAnchor.constraint(equalTo: contentRoot.trailingAnchor, constant: -26),
-            layout.topAnchor.constraint(equalTo: contentRoot.safeAreaLayoutGuide.topAnchor, constant: 14),
-            layout.bottomAnchor.constraint(equalTo: contentRoot.bottomAnchor, constant: -12),
+            bannerBox.leadingAnchor.constraint(equalTo: layout.leadingAnchor, constant: Self.margin),
+            bannerBox.trailingAnchor.constraint(equalTo: layout.trailingAnchor, constant: -Self.margin),
+            layout.leadingAnchor.constraint(equalTo: contentRoot.safeAreaLayoutGuide.leadingAnchor),
+            layout.trailingAnchor.constraint(equalTo: contentRoot.safeAreaLayoutGuide.trailingAnchor),
+            layout.topAnchor.constraint(equalTo: contentRoot.safeAreaLayoutGuide.topAnchor, constant: 6),
+            layout.bottomAnchor.constraint(equalTo: contentRoot.bottomAnchor),
             document.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor),
-            detail.leadingAnchor.constraint(equalTo: document.leadingAnchor),
-            detail.trailingAnchor.constraint(equalTo: document.trailingAnchor, constant: -6),
-            detail.topAnchor.constraint(equalTo: document.topAnchor, constant: 4),
-            detail.bottomAnchor.constraint(equalTo: document.bottomAnchor, constant: -72)
+            detail.leadingAnchor.constraint(equalTo: document.leadingAnchor, constant: Self.margin),
+            detail.trailingAnchor.constraint(equalTo: document.trailingAnchor, constant: -Self.margin),
+            detail.topAnchor.constraint(equalTo: document.topAnchor, constant: 10),
+            detail.bottomAnchor.constraint(equalTo: document.bottomAnchor, constant: -84)
         ])
-        split.addSplitViewItem(NSSplitViewItem(viewController: content))
+        let contentItem = NSSplitViewItem(viewController: content)
+        // Tahoe: Seitenleiste schwebt als Glas über dem Inhalt, der Inhalt läuft darunter weiter.
+        if #available(macOS 26.0, *) { contentItem.automaticallyAdjustsSafeAreaInsets = true }
+        split.addSplitViewItem(contentItem)
         window.contentViewController = split
         let toolbar = NSToolbar(identifier: "Virtual.main")
         toolbar.delegate = self
@@ -183,22 +197,37 @@ final class MainWindowController: NSWindowController, NSOutlineViewDataSource, N
         outline.expandItem(nil, expandChildren: true)
     }
 
+    @objc private func hideBanner() { bannerCard?.isHidden = true }
+
     // MARK: Sidebar (NSOutlineView)
 
     func outlineView(_ outlineView: NSOutlineView, numberOfChildrenOfItem item: Any?) -> Int {
+        if item == nil { return 1 }
+        if item is SidebarHeader { return RoomStore.shared.rooms.count }
         if let room = item as? Room { return Library.shared.programs(in: room).count }
-        return item == nil ? RoomStore.shared.rooms.count : 0
+        return 0
     }
     func outlineView(_ outlineView: NSOutlineView, child index: Int, ofItem item: Any?) -> Any {
+        if item == nil { return roomsHeader }
         if let room = item as? Room { return Library.shared.programs(in: room)[index] }
         return RoomStore.shared.rooms[index]
     }
-    func outlineView(_ outlineView: NSOutlineView, isItemExpandable item: Any) -> Bool { item is Room }
-    func outlineView(_ outlineView: NSOutlineView, heightOfRowByItem item: Any) -> CGFloat {
-        item is Room ? 36 : 32
-    }
+    func outlineView(_ outlineView: NSOutlineView, isItemExpandable item: Any) -> Bool { item is Room || item is SidebarHeader }
+    func outlineView(_ outlineView: NSOutlineView, isGroupItem item: Any) -> Bool { item is SidebarHeader }
+    func outlineView(_ outlineView: NSOutlineView, shouldSelectItem item: Any) -> Bool { !(item is SidebarHeader) }
     func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
         let cell = NSTableCellView()
+        if let header = item as? SidebarHeader {
+            let title = NSTextField(labelWithString: header.title)
+            title.translatesAutoresizingMaskIntoConstraints = false
+            cell.addSubview(title)
+            cell.textField = title
+            NSLayoutConstraint.activate([
+                title.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 2),
+                title.centerYAnchor.constraint(equalTo: cell.centerYAnchor)
+            ])
+            return cell
+        }
         let image = NSImageView()
         image.translatesAutoresizingMaskIntoConstraints = false
         image.imageScaling = .scaleProportionallyUpOrDown
@@ -208,32 +237,28 @@ final class MainWindowController: NSWindowController, NSOutlineViewDataSource, N
         title.translatesAutoresizingMaskIntoConstraints = false
 
         var trailingViews: [NSView] = []
+        var running = false
         if let room = item as? Room {
-            image.image = NSImage(systemSymbolName: "square.stack.3d.up.fill", accessibilityDescription: "Raum")?
-                .withSymbolConfiguration(.init(pointSize: 13, weight: .semibold))
-            image.contentTintColor = .controlAccentColor
-            title.font = .systemFont(ofSize: 13, weight: .semibold)
+            // Vorlagensymbol: die Seitenleiste färbt es selbst in der Akzentfarbe.
+            image.image = NSImage(systemSymbolName: "square.stack.3d.up", accessibilityDescription: "Raum")
             title.toolTip = room.prefixPath
-            if Launcher.shared.hasRunning(in: room) {
-                let dot = NSTextField(labelWithString: "●")
-                dot.textColor = .systemGreen
-                dot.font = .systemFont(ofSize: 9)
-                dot.setAccessibilityLabel("Läuft")
-                trailingViews.append(dot)
-            }
+            running = Launcher.shared.hasRunning(in: room)
             let count = Library.shared.programs(in: room).count
-            if count > 0 { trailingViews.append(countBadge(count)) }
+            if count > 0 {
+                let label = textLabel("\(count)", font: .monospacedDigitSystemFont(ofSize: 12, weight: .regular), color: .secondaryLabelColor)
+                label.setAccessibilityLabel("\(count) Apps")
+                trailingViews.append(label)
+            }
         } else if let program = item as? Program {
             image.image = program.icon
-            title.font = .systemFont(ofSize: 13, weight: .regular)
             title.toolTip = program.path
-            if Launcher.shared.isRunning(program) {
-                let dot = NSTextField(labelWithString: "●")
-                dot.textColor = .systemGreen
-                dot.font = .systemFont(ofSize: 9)
-                dot.setAccessibilityLabel("Läuft")
-                trailingViews.append(dot)
-            }
+            running = Launcher.shared.isRunning(program)
+        }
+        if running {
+            let dot = symbolView("circle.fill", pointSize: 6, color: .systemGreen)
+            dot.setAccessibilityElement(true)
+            dot.setAccessibilityLabel("Läuft")
+            trailingViews.insert(dot, at: 0)
         }
         cell.addSubview(image)
         cell.addSubview(title)
@@ -242,29 +267,29 @@ final class MainWindowController: NSWindowController, NSOutlineViewDataSource, N
 
         let trailing = NSStackView(views: trailingViews)
         trailing.orientation = .horizontal
-        trailing.spacing = 5
+        trailing.spacing = 6
         trailing.alignment = .centerY
         trailing.translatesAutoresizingMaskIntoConstraints = false
         trailing.setContentHuggingPriority(.required, for: .horizontal)
         cell.addSubview(trailing)
 
-        let iconSize: CGFloat = item is Room ? 19 : 20
+        let iconSize: CGFloat = item is Room ? 16 : 18
         NSLayoutConstraint.activate([
-            image.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 4),
+            image.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 2),
             image.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
             image.widthAnchor.constraint(equalToConstant: iconSize),
             image.heightAnchor.constraint(equalToConstant: iconSize),
-            title.leadingAnchor.constraint(equalTo: image.trailingAnchor, constant: 8),
+            title.leadingAnchor.constraint(equalTo: image.trailingAnchor, constant: 7),
             title.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
             title.trailingAnchor.constraint(lessThanOrEqualTo: trailing.leadingAnchor, constant: -6),
-            trailing.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -4),
+            trailing.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -6),
             trailing.centerYAnchor.constraint(equalTo: cell.centerYAnchor)
         ])
         return cell
     }
     func outlineViewSelectionDidChange(_ notification: Notification) {
-        guard outline.selectedRow >= 0 else { return }
-        selected = outline.item(atRow: outline.selectedRow) as AnyObject?
+        guard outline.selectedRow >= 0, let item = outline.item(atRow: outline.selectedRow), !(item is SidebarHeader) else { return }
+        selected = item as AnyObject
         render()
     }
     func outlineView(_ outlineView: NSOutlineView, validateDrop info: NSDraggingInfo, proposedItem item: Any?, proposedChildIndex index: Int) -> NSDragOperation {
@@ -310,20 +335,13 @@ final class MainWindowController: NSWindowController, NSOutlineViewDataSource, N
 
     // MARK: Layout-Helfer
 
-    private func label(_ text: String, size: CGFloat = 13, weight: NSFont.Weight = .regular) -> NSTextField {
-        let view = NSTextField(wrappingLabelWithString: text)
-        view.font = .systemFont(ofSize: size, weight: weight)
-        return view
-    }
     private func add(_ view: NSView) {
         detail.addArrangedSubview(view)
         view.widthAnchor.constraint(equalTo: detail.widthAnchor).isActive = true
     }
-    private func button(_ title: String, _ action: Selector) -> NSButton {
-        let b = NSButton(title: title, target: self, action: action)
-        b.bezelStyle = .rounded
-        b.setContentCompressionResistancePriority(.required, for: .horizontal)
-        return b
+    private func spacer(_ height: CGFloat) {
+        guard let last = detail.arrangedSubviews.last else { return }
+        detail.setCustomSpacing(height, after: last)
     }
     private func render() {
         if let id = announcedRoomID, room.id != id { bannerCard?.isHidden = true }
@@ -331,6 +349,7 @@ final class MainWindowController: NSWindowController, NSOutlineViewDataSource, N
         setupProgressViews.removeAll()
         detail.arrangedSubviews.forEach { detail.removeArrangedSubview($0); $0.removeFromSuperview() }
         if let program { renderProgram(program) } else { renderRoom(room) }
+        backToolbarItem?.isEnabled = program != nil
         updateRunningDock()
     }
 
@@ -347,9 +366,9 @@ final class MainWindowController: NSWindowController, NSOutlineViewDataSource, N
         )
         contentRoot.addSubview(dock)
         NSLayoutConstraint.activate([
-            dock.centerXAnchor.constraint(equalTo: contentRoot.centerXAnchor),
-            dock.bottomAnchor.constraint(equalTo: contentRoot.bottomAnchor, constant: -16),
-            dock.widthAnchor.constraint(lessThanOrEqualTo: contentRoot.widthAnchor, constant: -48)
+            dock.centerXAnchor.constraint(equalTo: contentRoot.safeAreaLayoutGuide.centerXAnchor),
+            dock.bottomAnchor.constraint(equalTo: contentRoot.bottomAnchor, constant: -20),
+            dock.widthAnchor.constraint(lessThanOrEqualTo: contentRoot.safeAreaLayoutGuide.widthAnchor, constant: -48)
         ])
         runningDock = dock
     }
@@ -359,36 +378,37 @@ final class MainWindowController: NSWindowController, NSOutlineViewDataSource, N
         return "\(percent) %"
     }
 
-    private func section(_ title: String, count: Int? = nil, subtitle: String? = nil) {
-        if let last = detail.arrangedSubviews.last { detail.setCustomSpacing(24, after: last) }
-        let heading = NSTextField(labelWithString: title)
-        heading.font = .systemFont(ofSize: 16, weight: .semibold)
+    /// Abschnittstitel mit optionalem Zusatz rechts (z. B. Filter oder „Im Editor öffnen“).
+    private func section(_ title: String, trailing: NSView? = nil) {
+        spacer(30)
+        let heading = textLabel(title, font: Typo.sectionTitle)
+        heading.setAccessibilityRole(.staticText)
         var views: [NSView] = [heading]
-        if let count { views.append(countBadge(count)) }
-        if let subtitle {
-            let sub = NSTextField(labelWithString: subtitle)
-            sub.font = .systemFont(ofSize: 12)
-            sub.textColor = .secondaryLabelColor
-            views.append(sub)
+        if let trailing {
+            let gap = NSView()
+            gap.setContentHuggingPriority(.init(1), for: .horizontal)
+            views += [gap, trailing]
         }
         let header = NSStackView(views: views)
+        header.distribution = .fill
         header.spacing = 8
-        header.alignment = .centerY
+        header.alignment = .firstBaseline
         add(header)
-        detail.setCustomSpacing(10, after: header)
+        spacer(10)
     }
 
-    private func grid(_ items: [NSView], columns: Int? = nil) {
+    private func grid(_ items: [NSView], columns: Int? = nil, rowSpacing: CGFloat = 0, columnSpacing: CGFloat = 16) {
         let count = max(1, columns ?? self.columns)
         let stack = NSStackView()
         stack.orientation = .vertical
-        stack.spacing = 12
+        stack.spacing = rowSpacing
         stack.alignment = .leading
         for start in stride(from: 0, to: items.count, by: count) {
             let line = NSStackView()
             line.orientation = .horizontal
             line.distribution = .fillEqually
-            line.spacing = 12
+            line.alignment = .top
+            line.spacing = columnSpacing
             let slice = Array(items[start..<min(start + count, items.count)])
             slice.forEach { line.addArrangedSubview($0) }
             for _ in slice.count..<count { line.addArrangedSubview(NSView()) }
@@ -396,6 +416,37 @@ final class MainWindowController: NSWindowController, NSOutlineViewDataSource, N
             line.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
         }
         add(stack)
+    }
+
+    /// Seitenkopf: großer Titel, Statuszeile, Aktionen rechts – ohne Karte, wie in Apples Mediatheken.
+    private func pageHeader(leading: NSView?, title: String, status: NSView, actions: [NSView], below: NSView? = nil) {
+        let titleLabel = textLabel(title, font: Typo.largeTitle)
+        titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        titleLabel.setAccessibilityRole(.staticText)
+        let titles = NSStackView(views: [titleLabel, status])
+        titles.orientation = .vertical
+        titles.alignment = .leading
+        titles.spacing = 4
+        titles.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        titles.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        var views: [NSView] = []
+        if let leading { views.append(leading) }
+        views.append(titles)
+        let gap = NSView()
+        gap.setContentHuggingPriority(.init(1), for: .horizontal)
+        views.append(gap)
+        views += actions
+        let row = NSStackView(views: views)
+        row.distribution = .fill
+        row.spacing = 10
+        row.alignment = .centerY
+        if let leading { row.setCustomSpacing(16, after: leading) }
+        row.setCustomSpacing(16, after: titles)
+        add(row)
+        if let below {
+            spacer(14)
+            add(below)
+        }
     }
 
     // MARK: Raum-Ansicht
@@ -416,86 +467,35 @@ final class MainWindowController: NSWindowController, NSOutlineViewDataSource, N
         let updateState = runtime ? PrefixSetup.updateState(for: room) : .ready
         let usable = !settingUp && runtime
 
-        // Hero-Karte für den Raum
-        let hero = CardView(radius: 18)
-        hero.showsElevationShadow = true
-        hero.fill = .controlBackgroundColor
-        hero.border = NSColor.separatorColor.withAlphaComponent(0.6)
-
-        let title = NSTextField(labelWithString: room.name)
-        title.font = .systemFont(ofSize: 27, weight: .bold)
-        title.lineBreakMode = .byTruncatingTail
-        title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-
-        let pill: NSView
+        let state: (String, NSColor)
         if !runtime {
-            pill = EngineSetup.shared.isInstalling
-                ? statusPill("Engine wird geladen…", color: .systemOrange)
-                : statusPill("Engine fehlt", color: .systemRed)
+            state = EngineSetup.shared.isInstalling ? ("Engine wird geladen…", .systemOrange) : ("Engine fehlt", .systemRed)
         } else if settingUp {
-            pill = statusPill("Wird eingerichtet…", color: .systemOrange)
+            state = ("Wird eingerichtet…", .systemOrange)
         } else if updateState != .ready {
-            pill = statusPill("Wird automatisch aktualisiert", color: .systemOrange)
+            state = ("Wird aktualisiert", .systemOrange)
         } else if busy {
-            pill = statusPill(runningApps > 1 ? "\(runningApps) Apps laufen" : "Läuft", color: .systemGreen)
+            state = (runningApps > 1 ? "\(runningApps) Apps laufen" : "Läuft", .systemGreen)
         } else {
-            pill = statusPill("Bereit", color: .systemGreen)
+            state = ("Bereit", .systemGreen)
         }
-
         let appWord = allPrograms.count == 1 ? "App" : "Apps"
-        let facts = NSTextField(labelWithString: "Gemeinsame Windows-Basis · \(allPrograms.count) \(appWord)")
-        facts.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
-        facts.textColor = .secondaryLabelColor
-        let meta = NSStackView(views: [pill, facts])
-        meta.spacing = 9
-        meta.alignment = .centerY
+        let status = statusLine(state.0, color: state.1, extras: ["\(allPrograms.count) \(appWord)"])
 
-        let titles = NSStackView(views: [title, meta])
-        titles.orientation = .vertical
-        titles.alignment = .leading
-        titles.spacing = 6
-        titles.setContentHuggingPriority(.defaultLow, for: .horizontal)
-
-        var headerViews: [NSView] = [
-            symbolBadge("square.stack.3d.up.fill", tint: .controlAccentColor, size: 56, pointSize: 24),
-            titles
-        ]
-        let install = button("Programm installieren…", #selector(installProgram))
-        install.image = NSImage(systemSymbolName: "square.and.arrow.down", accessibilityDescription: nil)
-        install.imagePosition = .imageLeading
-        install.bezelColor = .controlAccentColor
-        install.controlSize = .large
+        let install = prominentButton("Installieren…", target: self, action: #selector(installProgram))
+        install.toolTip = "Installationsprogramm (.exe oder .msi) in diesem Raum ausführen"
         install.isEnabled = runtime && !settingUp
-        headerViews.append(install)
-        headerViews.append(moreMenu(for: room))
 
-        let topRow = NSStackView(views: headerViews)
-        topRow.distribution = .fill
-        topRow.spacing = 10
-        topRow.alignment = .centerY
-        topRow.setCustomSpacing(16, after: headerViews[0])
-
-        var heroRows: [NSView] = [topRow]
-
-        // Integrierte Live-Fortschrittsleiste direkt in der Raum-Hero-Karte
+        // Live-Fortschritt der Raum-Aktualisierung direkt unter dem Titel, wie bei Softwareupdate.
+        var progressRow: NSView?
         if runtime, updateState != .ready {
-            let divider = HairlineView()
-            heroRows.append(divider)
-
             let bar = NSProgressIndicator()
             bar.style = .bar
             bar.controlSize = .small
             bar.minValue = 0
             bar.maxValue = 100
             bar.setAccessibilityLabel("Fortschritt der Aktualisierung")
-            bar.setContentHuggingPriority(.defaultLow, for: .horizontal)
-
-            let statusText = NSTextField(labelWithString: "")
-            statusText.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
-            statusText.textColor = .secondaryLabelColor
-            statusText.lineBreakMode = .byTruncatingTail
-            statusText.setContentHuggingPriority(.required, for: .horizontal)
-
+            let statusText = textLabel("", font: Typo.digits, color: .secondaryLabelColor)
             switch updateState {
             case .running(let percent, let step):
                 bar.isIndeterminate = false
@@ -509,7 +509,7 @@ final class MainWindowController: NSWindowController, NSOutlineViewDataSource, N
             case .waitingForApps:
                 bar.isIndeterminate = true
                 bar.startAnimation(nil)
-                statusText.stringValue = "Wartet auf das Beenden laufender Apps…"
+                statusText.stringValue = "Wartet, bis laufende Apps beendet sind…"
             case .pending:
                 bar.isIndeterminate = true
                 bar.startAnimation(nil)
@@ -517,128 +517,87 @@ final class MainWindowController: NSWindowController, NSOutlineViewDataSource, N
             case .ready:
                 break
             }
-
-            let progressRow = NSStackView(views: [bar, statusText])
-            progressRow.orientation = .horizontal
-            progressRow.alignment = .centerY
-            progressRow.spacing = 12
-            heroRows.append(progressRow)
+            let stack = NSStackView(views: [bar, statusText])
+            stack.orientation = .vertical
+            stack.alignment = .leading
+            stack.spacing = 6
+            bar.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+            stack.widthAnchor.constraint(lessThanOrEqualToConstant: 460).isActive = true
+            let wrap = NSView()
+            wrap.addSubview(stack)
+            stack.translatesAutoresizingMaskIntoConstraints = false
+            NSLayoutConstraint.activate([
+                stack.leadingAnchor.constraint(equalTo: wrap.leadingAnchor),
+                stack.topAnchor.constraint(equalTo: wrap.topAnchor),
+                stack.bottomAnchor.constraint(equalTo: wrap.bottomAnchor),
+                stack.trailingAnchor.constraint(lessThanOrEqualTo: wrap.trailingAnchor),
+                stack.widthAnchor.constraint(equalTo: wrap.widthAnchor).withPriority(.defaultHigh)
+            ])
+            progressRow = wrap
         }
+        pageHeader(leading: nil, title: room.name, status: status, actions: [install, moreMenu(for: room)], below: progressRow)
 
-        let heroStack = NSStackView(views: heroRows)
-        heroStack.orientation = .vertical
-        heroStack.alignment = .leading
-        heroStack.spacing = 14
-        heroStack.translatesAutoresizingMaskIntoConstraints = false
-        hero.addSubview(heroStack)
-        NSLayoutConstraint.activate([
-            heroStack.leadingAnchor.constraint(equalTo: hero.leadingAnchor, constant: 18),
-            heroStack.trailingAnchor.constraint(equalTo: hero.trailingAnchor, constant: -18),
-            heroStack.topAnchor.constraint(equalTo: hero.topAnchor, constant: 16),
-            heroStack.bottomAnchor.constraint(equalTo: hero.bottomAnchor, constant: -16)
-        ])
-        for row in heroRows {
-            row.widthAnchor.constraint(equalTo: heroStack.widthAnchor).isActive = true
+        if !runtime { spacer(20); renderEngine() }
+        else if !settingUp && setupLogs[room.id] != nil { spacer(20); renderSetup(room, running: false) }
+
+        // Apps des Raums – im Mittelpunkt
+        var filter: NSView?
+        if !searchQuery.isEmpty {
+            filter = textLabel("Gefiltert nach „\(searchQuery)“", font: Typo.caption, color: .secondaryLabelColor)
         }
-        add(hero)
-
-        if !runtime { renderEngine() }
-        else if !settingUp && setupLogs[room.id] != nil { renderSetup(room, running: false) }
-
-        // Apps des Raums
-        section("Apps", count: allPrograms.isEmpty ? nil : allPrograms.count,
-                subtitle: searchQuery.isEmpty ? nil : "Filter: „\(searchQuery)“")
+        section("Apps", trailing: filter)
         if allPrograms.isEmpty {
             renderEmptyApps(usable: usable)
         } else if programs.isEmpty {
             renderNoSearchMatches()
         } else {
-            grid(programs.map { appTile($0) })
+            let perRow = columns
+            let lastRowStart = ((programs.count - 1) / perRow) * perRow
+            grid(programs.enumerated().map { appTile($1, showsSeparator: $0 < lastRowStart) }, columns: perRow)
         }
 
-        // Windows-Werkzeuge im macOS-Systemeinstellungen-Stil (gruppierte Karten)
+        // Windows-Werkzeuge: kompakt, zwei gruppierte Listen
         section("Windows-Werkzeuge")
-        typealias Tool = (String, String, String, NSColor, () -> Void)
+        typealias Tool = (String, String, String, () -> Void)
         let files: [Tool] = [
-            ("Explorer", "Dateien im Raum durchsuchen", "folder.fill", .systemBlue, { [weak self] in self?.runTool(["explorer"], room: room, title: "Explorer") }),
-            ("C: im Finder", "Windows-Dateien auf dem Mac öffnen", "externaldrive.fill", .systemGray, { [weak self] in
+            ("Explorer", "Dateien im Raum", "folder", { [weak self] in self?.runTool(["explorer"], room: room, title: "Explorer") }),
+            ("C: im Finder", "Laufwerk auf dem Mac öffnen", "externaldrive", { [weak self] in
                 PrefixSetup.prepare(room) { error in
                     if let error { self?.showError(error.localizedDescription) }
                     else { NSWorkspace.shared.open(room.driveC) }
                 }
             }),
-            ("Apps suchen", "Startmenü neu einlesen", "magnifyingglass", .systemPurple, { AppScanner.refresh(room) }),
-            ("Zertifikat importieren…", "Stammzertifikat hinzufügen", "checkmark.seal.fill", .systemGreen, { [weak self] in self?.importCertificate(into: room) })
+            ("Apps suchen", "Startmenü neu einlesen", "arrow.clockwise", { AppScanner.refresh(room) }),
+            ("Zertifikat importieren…", "Stammzertifikat", "checkmark.seal", { [weak self] in self?.importCertificate(into: room) })
         ]
         let system: [Tool] = [
-            ("Eingabeaufforderung", "Windows-Befehlszeile (cmd)", "terminal.fill", .darkGray, { [weak self] in self?.runTool(["start", "cmd"], room: room, title: "Eingabeaufforderung") }),
-            ("Task-Manager", "Laufende Prozesse verwalten", "waveform.path.ecg", .systemRed, { [weak self] in self?.runTool(["taskmgr"], room: room, title: "Task-Manager") }),
+            ("Eingabeaufforderung", "cmd", "terminal", { [weak self] in self?.runTool(["start", "cmd"], room: room, title: "Eingabeaufforderung") }),
+            ("Task-Manager", "Prozesse verwalten", "list.bullet.rectangle", { [weak self] in self?.runTool(["taskmgr"], room: room, title: "Task-Manager") }),
         ]
-
-        let toolCards = [("Dateien", files), ("System", system)].map { groupTitle, tools -> NSView in
-            let wrapper = NSStackView()
+        let groups = [("Dateien", files), ("System", system)].map { groupTitle, tools -> NSView in
+            let rows = tools.map { tool -> NSView in
+                let row = ToolRowButton(title: tool.0, subtitle: tool.1, symbol: tool.2, action: tool.3)
+                row.isEnabled = usable
+                let wrap = NSView()
+                wrap.addSubview(row)
+                pin(row, to: wrap, insets: NSEdgeInsets(top: 0, left: 4, bottom: 0, right: 4))
+                return wrap
+            }
+            let list = GroupedList(rows: rows, separatorInset: 44)
+            let heading = textLabel(groupTitle, font: Typo.style(.subheadline, .semibold), color: .secondaryLabelColor)
+            let wrapper = NSStackView(views: [heading, list])
             wrapper.orientation = .vertical
             wrapper.alignment = .leading
             wrapper.spacing = 6
-
-            let groupHeading = NSTextField(labelWithString: groupTitle)
-            groupHeading.font = .systemFont(ofSize: 12, weight: .semibold)
-            groupHeading.textColor = .secondaryLabelColor
-            wrapper.addArrangedSubview(groupHeading)
-
-            let card = CardView(radius: 14)
-            card.fill = .controlBackgroundColor
-            card.border = NSColor.separatorColor.withAlphaComponent(0.6)
-            let list = NSStackView()
-            list.orientation = .vertical
-            list.alignment = .leading
-            list.spacing = 0
-            list.translatesAutoresizingMaskIntoConstraints = false
-            for (idx, tool) in tools.enumerated() {
-                let row = ToolRowButton(title: tool.0, subtitle: tool.1, symbol: tool.2, tint: tool.3, action: tool.4)
-                row.isEnabled = usable
-                list.addArrangedSubview(row)
-                row.widthAnchor.constraint(equalTo: list.widthAnchor).isActive = true
-                if idx < tools.count - 1 {
-                    let sepWrap = NSView()
-                    sepWrap.translatesAutoresizingMaskIntoConstraints = false
-                    let sep = HairlineView()
-                    sepWrap.addSubview(sep)
-                    NSLayoutConstraint.activate([
-                        sep.leadingAnchor.constraint(equalTo: sepWrap.leadingAnchor, constant: 48),
-                        sep.trailingAnchor.constraint(equalTo: sepWrap.trailingAnchor, constant: -10),
-                        sep.topAnchor.constraint(equalTo: sepWrap.topAnchor),
-                        sep.bottomAnchor.constraint(equalTo: sepWrap.bottomAnchor)
-                    ])
-                    list.addArrangedSubview(sepWrap)
-                    sepWrap.widthAnchor.constraint(equalTo: list.widthAnchor).isActive = true
-                }
-            }
-            card.addSubview(list)
-            NSLayoutConstraint.activate([
-                list.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 4),
-                list.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -4),
-                list.topAnchor.constraint(equalTo: card.topAnchor, constant: 4),
-                list.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -4)
-            ])
-            wrapper.addArrangedSubview(card)
-            card.widthAnchor.constraint(equalTo: wrapper.widthAnchor).isActive = true
+            list.widthAnchor.constraint(equalTo: wrapper.widthAnchor).isActive = true
             return wrapper
         }
-        grid(toolCards, columns: (contentScroll.documentView?.frame.width ?? 0) >= 640 ? 2 : 1)
+        grid(groups, columns: contentWidth >= 600 ? 2 : 1, rowSpacing: 16, columnSpacing: 20)
     }
 
     private func moreMenu(for room: Room) -> NSView {
-        let more = NSPopUpButton(frame: .zero, pullsDown: true)
-        more.bezelStyle = .rounded
-        more.controlSize = .large
-        (more.cell as? NSPopUpButtonCell)?.arrowPosition = .noArrow
-        more.addItem(withTitle: "")
-        more.item(at: 0)?.image = NSImage(systemSymbolName: "ellipsis", accessibilityDescription: "Weitere Aktionen")
-        more.toolTip = "Weitere Aktionen"
-        more.setAccessibilityLabel("Weitere Aktionen")
+        let more = ellipsisMenuButton()
         guard let menu = more.menu else { return more }
-        menu.autoenablesItems = false
         let existing = ActionMenuItem("Vorhandene .exe hinzufügen…", symbol: "plus.app") { [weak self] in self?.addProgram() }
         existing.isEnabled = true
         menu.addItem(existing)
@@ -658,82 +617,48 @@ final class MainWindowController: NSWindowController, NSOutlineViewDataSource, N
 
     /// Ohne Engine geht nichts: Release-Apps laden sie einmalig, Entwickler-Builds brauchen eine Runtime.
     private func renderEngine() {
-        let card = CardView(radius: 15)
-        card.fill = NSColor.systemOrange.withAlphaComponent(0.08)
-        card.border = NSColor.systemOrange.withAlphaComponent(0.32)
         let loading = EngineSetup.shared.isInstalling
         let canDownload = EngineSetup.shared.canDownload
-        let heading = NSTextField(labelWithString: loading ? "Windows-Engine wird geladen…" : "Die Windows-Engine fehlt noch")
-        heading.font = .systemFont(ofSize: 13.5, weight: .semibold)
-        let text = NSTextField(wrappingLabelWithString: canDownload
-            ? "Virtual lädt die gemeinsame Windows-Unterstützung. Neue und bestehende Räume erhalten danach automatisch dieselbe Basis."
-            : "Keine Runtime gefunden. Bitte den Runtime-Pfad in den Einstellungen prüfen.")
-        text.font = .systemFont(ofSize: 12)
-        text.textColor = .secondaryLabelColor
-        text.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        let texts = NSStackView(views: [heading, text])
-        texts.orientation = .vertical
-        texts.alignment = .leading
-        texts.spacing = 3
-        var views: [NSView] = [symbolBadge("arrow.down.circle.fill", tint: .systemOrange, size: 36, pointSize: 17), texts]
+        var trailing: NSView?
         if loading {
             let spinner = NSProgressIndicator()
             spinner.style = .spinning
             spinner.controlSize = .small
             spinner.startAnimation(nil)
-            views.append(spinner)
+            trailing = spinner
         } else if canDownload {
-            let load = button("Engine laden", #selector(loadEngine))
-            load.bezelColor = .controlAccentColor
-            views.append(load)
+            trailing = prominentButton("Engine laden", target: self, action: #selector(loadEngine))
         }
-        let row = NSStackView(views: views)
-        row.spacing = 12
-        row.alignment = .centerY
-        row.translatesAutoresizingMaskIntoConstraints = false
-        card.addSubview(row)
-        NSLayoutConstraint.activate([
-            row.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 16),
-            row.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -16),
-            row.topAnchor.constraint(equalTo: card.topAnchor, constant: 14),
-            row.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -14)
-        ])
-        add(card)
+        add(noticeView(symbol: loading ? "arrow.down.circle" : "exclamationmark.triangle.fill",
+                       tint: loading ? .controlAccentColor : .systemOrange,
+                       title: loading ? "Windows-Engine wird geladen…" : "Die Windows-Engine fehlt noch",
+                       text: canDownload
+                           ? "Virtual lädt die gemeinsame Windows-Unterstützung. Neue und bestehende Räume erhalten danach automatisch dieselbe Basis."
+                           : "Keine Runtime gefunden. Bitte den Runtime-Pfad in den Einstellungen prüfen.",
+                       trailing: trailing))
     }
 
     @objc private func loadEngine() { EngineSetup.shared.offer() }
 
     private func renderSetup(_ room: Room, running: Bool) {
-        let card = CardView(radius: 15)
         let dotnet = PrefixSetup.current(in: room)?.task == .dotnet48
         let failed = !running && (setupResults[room.id] ?? 0) != 0
         let done = room.isReady && !running && !failed
-        card.fill = done ? .controlBackgroundColor : NSColor.systemOrange.withAlphaComponent(0.08)
-        card.border = done ? NSColor.separatorColor.withAlphaComponent(0.6) : NSColor.systemOrange.withAlphaComponent(0.32)
         let title: String
         if dotnet { title = running ? "Microsoft .NET 4.8 wird installiert…" : (failed ? ".NET-Installation fehlgeschlagen" : ".NET Framework 4.8 installiert") }
         else { title = running ? "Gemeinsame Windows-Unterstützung wird übernommen…" : (failed ? "Aktualisierung fehlgeschlagen" : "Windows-Unterstützung ist bereit") }
-        let heading = NSTextField(labelWithString: title)
-        heading.font = .systemFont(ofSize: 13.5, weight: .semibold)
         let explanation = dotnet
             ? "Virtual lädt .NET 4.0 und 4.8 bei Microsoft (etwa 120 MB), ersetzt Wine Mono in diesem Raum und ergänzt die Windows-10-Teile."
             : "Virtual übernimmt automatisch dieselben Laufzeiten, Systemfunktionen und Grafik-Einstellungen wie in allen anderen Räumen. Deine Programme und Dateien bleiben erhalten."
-        let text = NSTextField(wrappingLabelWithString: Settings.shared.runtimeIsInstalled
+        let text = Settings.shared.runtimeIsInstalled
             ? (failed ? "Details stehen im Protokoll unten." : explanation)
-            : "Keine Runtime gefunden. Bitte den Runtime-Pfad in den Einstellungen prüfen.")
-        text.font = .systemFont(ofSize: 12)
-        text.textColor = .secondaryLabelColor
-        text.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        let texts = NSStackView(views: [heading, text])
-        texts.orientation = .vertical
-        texts.alignment = .leading
-        texts.spacing = 3
-        let symbol = done ? "checkmark" : (failed ? "exclamationmark.triangle.fill" : (dotnet ? "shippingbox.fill" : "wrench.and.screwdriver.fill"))
-        var views: [NSView] = [symbolBadge(symbol, tint: done ? .systemGreen : .systemOrange, size: 36, pointSize: 16), texts]
+            : "Keine Runtime gefunden. Bitte den Runtime-Pfad in den Einstellungen prüfen."
+        let symbol = done ? "checkmark.circle.fill" : (failed ? "exclamationmark.triangle.fill" : (dotnet ? "shippingbox" : "wrench.and.screwdriver"))
+        let tint: NSColor = done ? .systemGreen : (failed ? .systemOrange : .controlAccentColor)
+        var trailing: NSView
         if running {
             let percent = PrefixSetup.current(in: room)?.progress.percent ?? 0
-            let value = NSTextField(labelWithString: "\(percent) %")
-            value.font = .monospacedDigitSystemFont(ofSize: 13, weight: .semibold)
+            let value = textLabel("\(percent) %", font: .monospacedDigitSystemFont(ofSize: 12, weight: .semibold))
             value.alignment = .right
             let bar = NSProgressIndicator()
             bar.style = .bar
@@ -741,94 +666,48 @@ final class MainWindowController: NSWindowController, NSOutlineViewDataSource, N
             bar.minValue = 0
             bar.maxValue = 100
             bar.doubleValue = Double(percent)
-            setupProgressViews.append((room.id, value, bar, false))
             bar.controlSize = .small
             bar.setAccessibilityLabel("Fortschritt der Windows-Vorbereitung")
+            setupProgressViews.append((room.id, value, bar, false))
             let status = NSStackView(views: [value, bar])
             status.orientation = .vertical
             status.alignment = .trailing
             status.spacing = 5
             status.toolTip = "Abgeschlossene Einrichtungsschritte. Einzelne Installationen können unterschiedlich lange dauern."
             bar.widthAnchor.constraint(equalToConstant: 140).isActive = true
-            status.setContentHuggingPriority(.required, for: .horizontal)
-            views.append(status)
+            trailing = status
         } else if done || (failed && room.isReady) {
-            views.append(button("Ausblenden", #selector(hideSetupLog)))
+            trailing = capsuleButton("Ausblenden", target: self, action: #selector(hideSetupLog))
         } else {
-            let setup = button("Erneut versuchen", #selector(setupRoom))
-            setup.bezelColor = .controlAccentColor
+            let setup = prominentButton("Erneut versuchen", target: self, action: #selector(setupRoom))
+            setup.controlSize = .regular
             setup.isEnabled = Settings.shared.runtimeIsInstalled
-            views.append(setup)
+            trailing = setup
         }
-        let row = NSStackView(views: views)
-        row.spacing = 12
-        row.alignment = .centerY
-        row.translatesAutoresizingMaskIntoConstraints = false
-        card.addSubview(row)
-        NSLayoutConstraint.activate([
-            row.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 16),
-            row.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -16),
-            row.topAnchor.constraint(equalTo: card.topAnchor, constant: 14),
-            row.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -14)
-        ])
-        add(card)
+        add(noticeView(symbol: symbol, tint: tint, title: title, text: text, trailing: trailing))
         if let log = setupLogs[room.id] {
-            detail.setCustomSpacing(10, after: card)
             addLogCard(title: "Einrichtungsprotokoll", text: log, openAction: nil)
         }
     }
 
     private func renderEmptyApps(usable: Bool) {
-        let card = CardView(radius: 16)
-        card.fill = NSColor.controlBackgroundColor.withAlphaComponent(0.6)
-        card.border = NSColor.separatorColor.withAlphaComponent(0.55)
-        let heading = NSTextField(labelWithString: "Noch keine Apps in diesem Raum")
-        heading.font = .systemFont(ofSize: 14, weight: .semibold)
-        let text = NSTextField(wrappingLabelWithString: "Installiere ein Programm oder zieh eine .exe oder .msi direkt auf diese Seite. Programme aus dem Startmenü erscheinen hier automatisch.")
-        text.font = .systemFont(ofSize: 12)
-        text.textColor = .secondaryLabelColor
-        text.alignment = .center
-        let install = button("Programm installieren…", #selector(installProgram))
-        install.bezelColor = .controlAccentColor
+        let install = prominentButton("Programm installieren…", target: self, action: #selector(installProgram))
+        install.controlSize = .regular
         install.isEnabled = usable
-        let existing = button("Vorhandene .exe hinzufügen…", #selector(addProgram))
+        let existing = capsuleButton("Vorhandene .exe hinzufügen…", target: self, action: #selector(addProgram))
         existing.isEnabled = true
-        let buttons = NSStackView(views: [install, existing])
-        buttons.spacing = 10
-        let stack = NSStackView(views: [symbolBadge("square.and.arrow.down.on.square.fill", tint: .controlAccentColor, size: 44, pointSize: 20), heading, text, buttons])
-        stack.orientation = .vertical
-        stack.spacing = 9
-        stack.setCustomSpacing(14, after: text)
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        card.addSubview(stack)
-        NSLayoutConstraint.activate([
-            stack.centerXAnchor.constraint(equalTo: card.centerXAnchor),
-            stack.topAnchor.constraint(equalTo: card.topAnchor, constant: 28),
-            stack.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -28),
-            stack.widthAnchor.constraint(lessThanOrEqualTo: card.widthAnchor, constant: -40),
-            text.widthAnchor.constraint(lessThanOrEqualToConstant: 440)
-        ])
-        add(card)
+        add(emptyStateView(symbol: "square.and.arrow.down.on.square",
+                           title: "Noch keine Apps in diesem Raum",
+                           text: "Installiere ein Programm oder zieh eine .exe oder .msi auf dieses Fenster. Programme aus dem Startmenü erscheinen hier automatisch.",
+                           actions: [install, existing]))
     }
 
     private func renderNoSearchMatches() {
-        let card = CardView(radius: 14)
-        card.fill = NSColor.controlBackgroundColor.withAlphaComponent(0.5)
-        card.border = NSColor.separatorColor.withAlphaComponent(0.45)
-        let text = NSTextField(labelWithString: "Keine Apps für „\(searchQuery)“ in diesem Raum.")
-        text.font = .systemFont(ofSize: 13)
-        text.textColor = .secondaryLabelColor
-        text.translatesAutoresizingMaskIntoConstraints = false
-        card.addSubview(text)
-        NSLayoutConstraint.activate([
-            text.centerXAnchor.constraint(equalTo: card.centerXAnchor),
-            text.topAnchor.constraint(equalTo: card.topAnchor, constant: 22),
-            text.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -22)
-        ])
-        add(card)
+        add(emptyStateView(symbol: "magnifyingglass", title: "Keine Treffer für „\(searchQuery)“",
+                           text: "In diesem Raum heißt keine App so.", actions: []))
     }
 
-    private func appTile(_ program: Program) -> NSView {
+    private func appTile(_ program: Program, showsSeparator: Bool) -> NSView {
         let running = Launcher.shared.isRunning(program)
         let preparing = Launcher.shared.isPreparing(program)
         let menu = NSMenu()
@@ -843,7 +722,7 @@ final class MainWindowController: NSWindowController, NSOutlineViewDataSource, N
         menu.addItem(stay)
         menu.addItem(.separator())
         menu.addItem(ActionMenuItem("Im Finder zeigen", symbol: "folder") { NSWorkspace.shared.activateFileViewerSelecting([program.url]) })
-        return AppTile(program: program, running: running, preparing: preparing,
+        return AppTile(program: program, running: running, preparing: preparing, showsSeparator: showsSeparator,
                        onOpen: { [weak self] in self?.selectProgram(program) },
                        onToggle: { [weak self] in
                            if Launcher.shared.isRunning(program) { Launcher.shared.stop(program) } else { self?.launch(program) }
@@ -857,76 +736,30 @@ final class MainWindowController: NSWindowController, NSOutlineViewDataSource, N
         let running = Launcher.shared.isRunning(program)
         let preparing = Launcher.shared.isPreparing(program)
 
-        // Zurück zum Raum
-        let back = NSButton(title: program.room.name, target: self, action: #selector(backToRoom))
-        back.image = NSImage(systemSymbolName: "chevron.backward", accessibilityDescription: "Zurück")
-        back.imagePosition = .imageLeading
-        back.bezelStyle = .recessed
-        back.controlSize = .small
-        back.isBordered = false
-        back.contentTintColor = .secondaryLabelColor
-        detail.addArrangedSubview(back)
-        detail.setCustomSpacing(10, after: back)
-
-        // Hero-Karte
-        let hero = CardView(radius: 18)
-        hero.showsElevationShadow = true
-        hero.fill = .controlBackgroundColor
-        hero.border = NSColor.separatorColor.withAlphaComponent(0.6)
-
         let icon = NSImageView()
         icon.image = program.icon
         icon.imageScaling = .scaleProportionallyUpOrDown
-        icon.wantsLayer = true
-        icon.layer?.shadowColor = NSColor.black.cgColor
-        icon.layer?.shadowOpacity = 0.18
-        icon.layer?.shadowRadius = 6
-        icon.layer?.shadowOffset = CGSize(width: 0, height: -2)
         icon.translatesAutoresizingMaskIntoConstraints = false
         icon.widthAnchor.constraint(equalToConstant: 64).isActive = true
         icon.heightAnchor.constraint(equalToConstant: 64).isActive = true
 
-        let title = NSTextField(labelWithString: program.name)
-        title.font = .systemFont(ofSize: 25, weight: .bold)
-        title.lineBreakMode = .byTruncatingTail
-        title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let state: (String, NSColor)
+        if preparing { state = ("Wird vorbereitet…", .systemOrange) }
+        else if running { state = ("Läuft", .systemGreen) }
+        else if program.exists { state = ("Bereit", .systemGreen) }
+        else { state = ("Datei nicht gefunden", .systemOrange) }
+        let status = statusLine(state.0, color: state.1, extras: ["Raum \(program.room.name)"])
 
-        let pill: NSView
-        if preparing { pill = statusPill("Wird vorbereitet…", color: .systemOrange) }
-        else if running { pill = statusPill("Läuft", color: .systemGreen) }
-        else if program.exists { pill = statusPill("Bereit", color: .controlAccentColor) }
-        else { pill = statusPill("Datei nicht gefunden", color: .systemOrange) }
+        let primary: NSButton
+        if running {
+            primary = capsuleButton("Beenden", target: self, action: #selector(stopSelected), size: .large)
+        } else {
+            primary = prominentButton("Starten", target: self, action: #selector(launchSelected))
+            primary.isEnabled = program.exists
+        }
 
-        let roomLabel = NSTextField(labelWithString: "Raum: \(program.room.name)")
-        roomLabel.font = .systemFont(ofSize: 12)
-        roomLabel.textColor = .secondaryLabelColor
-
-        let meta = NSStackView(views: [pill, roomLabel])
-        meta.spacing = 9
-        meta.alignment = .centerY
-
-        let heading = NSStackView(views: [title, meta])
-        heading.orientation = .vertical
-        heading.alignment = .leading
-        heading.spacing = 6
-        heading.setContentHuggingPriority(.defaultLow, for: .horizontal)
-
-        let primary = button(running ? "Beenden" : "Starten", running ? #selector(stopSelected) : #selector(launchSelected))
-        primary.image = NSImage(systemSymbolName: running ? "stop.fill" : "play.fill", accessibilityDescription: nil)
-        primary.imagePosition = .imageLeading
-        primary.bezelColor = running ? .systemRed : .controlAccentColor
-        primary.controlSize = .large
-        primary.isEnabled = running || program.exists
-
-        let more = NSPopUpButton(frame: .zero, pullsDown: true)
-        more.bezelStyle = .rounded
-        more.controlSize = .large
-        (more.cell as? NSPopUpButtonCell)?.arrowPosition = .noArrow
-        more.addItem(withTitle: "")
-        more.item(at: 0)?.image = NSImage(systemSymbolName: "ellipsis", accessibilityDescription: "Weitere Aktionen")
-        more.toolTip = "Weitere Aktionen"
+        let more = ellipsisMenuButton()
         if let menu = more.menu {
-            menu.autoenablesItems = false
             menu.addItem(ActionMenuItem("Im Finder zeigen", symbol: "folder") { [weak self] in self?.revealProgram() })
             let openLog = ActionMenuItem("Log-Datei öffnen", symbol: "doc.text") { [weak self] in self?.revealLog() }
             openLog.isEnabled = Launcher.shared.logURL(for: program) != nil
@@ -937,89 +770,30 @@ final class MainWindowController: NSWindowController, NSOutlineViewDataSource, N
             remove.isEnabled = !running
             menu.addItem(remove)
         }
+        pageHeader(leading: icon, title: program.name, status: status, actions: [primary, more])
 
-        let headerRow = NSStackView(views: [icon, heading, primary, more])
-        headerRow.distribution = .fill
-        headerRow.alignment = .centerY
-        headerRow.spacing = 10
-        headerRow.setCustomSpacing(16, after: icon)
-        headerRow.translatesAutoresizingMaskIntoConstraints = false
-        hero.addSubview(headerRow)
-        NSLayoutConstraint.activate([
-            headerRow.leadingAnchor.constraint(equalTo: hero.leadingAnchor, constant: 18),
-            headerRow.trailingAnchor.constraint(equalTo: hero.trailingAnchor, constant: -18),
-            headerRow.topAnchor.constraint(equalTo: hero.topAnchor, constant: 16),
-            headerRow.bottomAnchor.constraint(equalTo: hero.bottomAnchor, constant: -16)
-        ])
-        add(hero)
+        // Einstellungen als gruppierte Liste wie in den Systemeinstellungen
+        section("Einstellungen")
+        let path = textLabel(program.path, font: .monospacedSystemFont(ofSize: 11.5, weight: .regular), color: .secondaryLabelColor)
+        path.lineBreakMode = .byTruncatingMiddle
+        path.isSelectable = true
+        path.toolTip = program.path
+        path.alignment = .right
+        let finder = capsuleButton("Im Finder zeigen", target: self, action: #selector(revealProgram), size: .small)
 
-        // Gruppierte Einstellungs- & Info-Karte (macOS Systemeinstellungen-Stil)
-        let settingsCard = CardView(radius: 14)
-        settingsCard.fill = .controlBackgroundColor
-        settingsCard.border = NSColor.separatorColor.withAlphaComponent(0.6)
-
-        // Zeile 1: Speicherort
-        let pathTitle = NSTextField(labelWithString: "Speicherort")
-        pathTitle.font = .systemFont(ofSize: 13, weight: .medium)
-        let pathValue = NSTextField(labelWithString: program.path)
-        pathValue.font = .monospacedSystemFont(ofSize: 11.5, weight: .regular)
-        pathValue.lineBreakMode = .byTruncatingMiddle
-        pathValue.isSelectable = true
-        pathValue.toolTip = program.path
-        pathValue.textColor = .secondaryLabelColor
-        pathValue.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        let pathTexts = NSStackView(views: [pathTitle, pathValue])
-        pathTexts.orientation = .vertical
-        pathTexts.alignment = .leading
-        pathTexts.spacing = 2
-        pathTexts.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        let finderBtn = button("Im Finder", #selector(revealProgram))
-        finderBtn.controlSize = .small
-        let pathRow = NSStackView(views: [symbolBadge("folder.fill", tint: .systemBlue, size: 28, pointSize: 13), pathTexts, finderBtn])
-        pathRow.alignment = .centerY
-        pathRow.spacing = 12
-
-        // Zeile 2: Im Hintergrund weiterlaufen (nativer NSSwitch)
-        let stayTitle = NSTextField(labelWithString: "Im Hintergrund weiterlaufen")
-        stayTitle.font = .systemFont(ofSize: 13, weight: .medium)
-        let stayDesc = NSTextField(wrappingLabelWithString: "Das Programm merkt nicht, wenn du zu einer anderen Mac-App wechselst oder sein Fenster minimierst, und pausiert sich darum nicht. Wirkt sofort.")
-        stayDesc.font = .systemFont(ofSize: 11.5)
-        stayDesc.textColor = .secondaryLabelColor
-        stayDesc.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        let stayTexts = NSStackView(views: [stayTitle, stayDesc])
-        stayTexts.orientation = .vertical
-        stayTexts.alignment = .leading
-        stayTexts.spacing = 2
-        stayTexts.setContentHuggingPriority(.defaultLow, for: .horizontal)
         let staySwitch = NSSwitch()
         staySwitch.target = self
         staySwitch.action = #selector(toggleStayActive(_:))
         staySwitch.state = program.stayActive == true ? .on : .off
         staySwitch.isEnabled = ["exe", "lnk"].contains(program.url.pathExtension.lowercased())
         staySwitch.setAccessibilityLabel("Im Hintergrund weiterlaufen")
-        let stayRow = NSStackView(views: [symbolBadge("bolt.fill", tint: .systemIndigo, size: 28, pointSize: 13), stayTexts, staySwitch])
-        stayRow.alignment = .centerY
-        stayRow.spacing = 12
+        add(GroupedList(rows: [
+            formRow(title: "Speicherort", value: path, control: finder),
+            formRow(title: "Im Hintergrund weiterlaufen",
+                    subtitle: "Das Programm merkt nicht, wenn du zu einer anderen Mac-App wechselst oder sein Fenster minimierst, und pausiert sich darum nicht. Wirkt sofort.",
+                    control: staySwitch)
+        ]))
 
-        let cardDivider = HairlineView()
-        let settingsStack = NSStackView(views: [pathRow, cardDivider, stayRow])
-        settingsStack.orientation = .vertical
-        settingsStack.alignment = .leading
-        settingsStack.spacing = 12
-        settingsStack.translatesAutoresizingMaskIntoConstraints = false
-        settingsCard.addSubview(settingsStack)
-        NSLayoutConstraint.activate([
-            settingsStack.leadingAnchor.constraint(equalTo: settingsCard.leadingAnchor, constant: 16),
-            settingsStack.trailingAnchor.constraint(equalTo: settingsCard.trailingAnchor, constant: -16),
-            settingsStack.topAnchor.constraint(equalTo: settingsCard.topAnchor, constant: 14),
-            settingsStack.bottomAnchor.constraint(equalTo: settingsCard.bottomAnchor, constant: -14),
-            pathRow.widthAnchor.constraint(equalTo: settingsStack.widthAnchor),
-            cardDivider.widthAnchor.constraint(equalTo: settingsStack.widthAnchor),
-            stayRow.widthAnchor.constraint(equalTo: settingsStack.widthAnchor)
-        ])
-        add(settingsCard)
-
-        // Protokoll-Karte
         let logText = programLogs[program.id]
             ?? Launcher.shared.logURL(for: program).flatMap { try? String(contentsOf: $0, encoding: .utf8) }
             ?? "Beim Start erscheint hier die Programmausgabe."
@@ -1028,38 +802,18 @@ final class MainWindowController: NSWindowController, NSOutlineViewDataSource, N
     }
 
     private func addLogCard(title: String, text: String, openAction: Selector?) {
-        let card = CardView(radius: 14)
-        card.fill = .controlBackgroundColor
-        card.border = NSColor.separatorColor.withAlphaComponent(0.6)
-
-        let icon = NSImageView()
-        icon.image = NSImage(systemSymbolName: "terminal", accessibilityDescription: nil)?
-            .withSymbolConfiguration(.init(pointSize: 13, weight: .semibold))
-        icon.contentTintColor = .secondaryLabelColor
-        icon.setContentHuggingPriority(.required, for: .horizontal)
-
-        let heading = NSTextField(labelWithString: title)
-        heading.font = .systemFont(ofSize: 13, weight: .semibold)
-        heading.setContentHuggingPriority(.defaultLow, for: .horizontal)
-
-        var headerViews: [NSView] = [icon, heading]
+        var trailing: NSView?
         if let openAction {
-            let openBtn = button("Im Editor öffnen", openAction)
-            openBtn.controlSize = .small
-            headerViews.append(openBtn)
+            trailing = capsuleButton("Im Editor öffnen", target: self, action: openAction, size: .small)
         }
-        let header = NSStackView(views: headerViews)
-        header.alignment = .centerY
-        header.spacing = 8
-        header.translatesAutoresizingMaskIntoConstraints = false
+        section(title, trailing: trailing)
 
-        let sep = HairlineView()
-
+        let card = CardView(radius: 12)
         let scroll = NSScrollView()
         scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
         scroll.drawsBackground = false
         scroll.borderType = .noBorder
-        scroll.translatesAutoresizingMaskIntoConstraints = false
         let log = NSTextView(frame: NSRect(x: 0, y: 0, width: 400, height: 200))
         log.drawsBackground = false
         log.isEditable = false
@@ -1068,32 +822,17 @@ final class MainWindowController: NSWindowController, NSOutlineViewDataSource, N
         log.isHorizontallyResizable = false
         log.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
         log.textContainer?.containerSize = NSSize(width: 400, height: CGFloat.greatestFiniteMagnitude)
-        log.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
+        log.font = Typo.mono
         log.textColor = .labelColor
         log.autoresizingMask = [.width]
         log.textContainer?.widthTracksTextView = true
-        log.textContainerInset = NSSize(width: 12, height: 10)
+        log.textContainerInset = NSSize(width: 10, height: 10)
         log.string = text
+        log.setAccessibilityLabel(title)
         scroll.documentView = log
-        scroll.heightAnchor.constraint(equalToConstant: 200).isActive = true
-
-        let stack = NSStackView(views: [header, sep, scroll])
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing = 0
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        card.addSubview(stack)
-        NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: card.leadingAnchor),
-            stack.trailingAnchor.constraint(equalTo: card.trailingAnchor),
-            stack.topAnchor.constraint(equalTo: card.topAnchor),
-            stack.bottomAnchor.constraint(equalTo: card.bottomAnchor),
-            header.leadingAnchor.constraint(equalTo: stack.leadingAnchor, constant: 14),
-            header.trailingAnchor.constraint(equalTo: stack.trailingAnchor, constant: -14),
-            header.heightAnchor.constraint(equalToConstant: 38),
-            sep.widthAnchor.constraint(equalTo: stack.widthAnchor),
-            scroll.widthAnchor.constraint(equalTo: stack.widthAnchor)
-        ])
+        card.addSubview(scroll)
+        pin(scroll, to: card, insets: NSEdgeInsets(top: 2, left: 2, bottom: 2, right: 2))
+        card.heightAnchor.constraint(equalToConstant: 240).isActive = true
         add(card)
         visibleLog = log
     }
@@ -1250,7 +989,9 @@ final class MainWindowController: NSWindowController, NSOutlineViewDataSource, N
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
-        if outline.clickedRow >= 0 { outline.selectRowIndexes(IndexSet(integer: outline.clickedRow), byExtendingSelection: false) }
+        if outline.clickedRow >= 0, !(outline.item(atRow: outline.clickedRow) is SidebarHeader) {
+            outline.selectRowIndexes(IndexSet(integer: outline.clickedRow), byExtendingSelection: false)
+        }
         func item(_ title: String, _ action: Selector) { let i = menu.addItem(withTitle: title, action: action, keyEquivalent: ""); i.target = self }
         if let program {
             item(Launcher.shared.isRunning(program) ? "Beenden" : "Starten", Launcher.shared.isRunning(program) ? #selector(stopSelected) : #selector(launchSelected))
@@ -1267,11 +1008,26 @@ final class MainWindowController: NSWindowController, NSOutlineViewDataSource, N
     }
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [.toggleSidebar, .sidebarTrackingSeparator, Self.addItem, .flexibleSpace, Self.searchItem, Self.settingsItem]
+        [.toggleSidebar, .sidebarTrackingSeparator, Self.backItem, .flexibleSpace, Self.addItem, Self.searchItem, Self.settingsItem]
     }
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { toolbarDefaultItemIdentifiers(toolbar) }
     func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier identifier: NSToolbarItem.Identifier, willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
         if identifier == .sidebarTrackingSeparator { return NSTrackingSeparatorToolbarItem(identifier: identifier, splitView: split.splitView, dividerIndex: 0) }
+        if identifier == Self.backItem {
+            // Zurück zur Raum-Seite, wie in den Systemeinstellungen.
+            let item = NSToolbarItem(itemIdentifier: identifier)
+            item.label = "Zurück"
+            item.toolTip = "Zurück zum Raum"
+            item.image = NSImage(systemSymbolName: "chevron.backward", accessibilityDescription: "Zurück")
+            item.isNavigational = true
+            item.autovalidates = false
+            item.isBordered = true
+            item.target = self
+            item.action = #selector(backToRoom)
+            item.isEnabled = program != nil
+            backToolbarItem = item
+            return item
+        }
         if identifier == Self.addItem {
             let item = NSMenuToolbarItem(itemIdentifier: identifier)
             item.label = "Hinzufügen"

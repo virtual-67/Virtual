@@ -8,6 +8,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         mainController = MainWindowController()
         mainController.showWindow(nil)
         NSApp.activate(ignoringOtherApps: true)
+        // Für Prüf-Screenshots ohne Mausklicks: VIRTUAL_SHOW=settings | browser | <Programmname>.
+        if let show = ProcessInfo.processInfo.environment["VIRTUAL_SHOW"], !show.isEmpty {
+            DispatchQueue.main.async { [weak self] in
+                if show == "settings" { SettingsWindowController.shared.showWindow(nil) }
+                else if show == "browser" { BrowserOverlay.shared.toggle() }
+                else if let program = Library.shared.programs.first(where: { $0.name == show }) { self?.mainController.selectProgram(program) }
+            }
+        }
 
         NotificationCenter.default.addObserver(forName: Handoff.didSelectProgram, object: nil, queue: .main) { [weak self] note in
             guard let id = note.userInfo?["program"] as? UUID,

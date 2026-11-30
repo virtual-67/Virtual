@@ -119,6 +119,7 @@ final class OverlayPanel: NSPanel, WKNavigationDelegate, WKUIDelegate, NSTextFie
     private var lastExternalDragPoint: CGPoint?
     private var lastExternalDragMoveAt: TimeInterval = 0
     private let address = NSTextField()
+    private let addressIcon = NSImageView()
     private let opacity = NSSlider(value: 1, minValue: 0.2, maxValue: 1, target: nil, action: nil)
     private let back = NSButton()
     private let forward = NSButton()
@@ -462,50 +463,95 @@ final class OverlayPanel: NSPanel, WKNavigationDelegate, WKUIDelegate, NSTextFie
 
     private func build() {
         func iconButton(_ symbol: String, _ label: String, _ action: Selector) -> NSButton {
-            let button = NSButton(image: NSImage(systemSymbolName: symbol, accessibilityDescription: label) ?? NSImage(),
+            let button = NSButton(image: NSImage(systemSymbolName: symbol, accessibilityDescription: label)?
+                                    .withSymbolConfiguration(.init(pointSize: 13, weight: .medium)) ?? NSImage(),
                                   target: self, action: action)
-            button.bezelStyle = .texturedRounded
             button.isBordered = false
             button.toolTip = label
             button.setAccessibilityLabel(label)
+            button.translatesAutoresizingMaskIntoConstraints = false
+            button.widthAnchor.constraint(equalToConstant: 28).isActive = true
             return button
         }
-        back.image = NSImage(systemSymbolName: "chevron.backward", accessibilityDescription: "Zurück")
-        back.target = self; back.action = #selector(goBack); back.isBordered = false; back.toolTip = "Zurück"
-        forward.image = NSImage(systemSymbolName: "chevron.forward", accessibilityDescription: "Vor")
-        forward.target = self; forward.action = #selector(goForward); forward.isBordered = false; forward.toolTip = "Vor"
-        let reload = iconButton("arrow.clockwise", "Neu laden", #selector(reloadPage))
+        /// Glas-Kapsel um eine Gruppe von Bedienelementen (ab macOS 26 echtes Liquid Glass).
+        func capsule(_ views: [NSView], spacing: CGFloat = 2, insets: NSEdgeInsets) -> GlassChromeView {
+            let glass = GlassChromeView(cornerRadius: 16)
+            let row = NSStackView(views: views)
+            row.orientation = .horizontal
+            row.distribution = .fill
+            row.alignment = .centerY
+            row.spacing = spacing
+            glass.contentContainer.addSubview(row)
+            pin(row, to: glass.contentContainer, insets: insets)
+            glass.heightAnchor.constraint(equalToConstant: 32).isActive = true
+            return glass
+        }
 
+        back.image = NSImage(systemSymbolName: "chevron.backward", accessibilityDescription: "Zurück")?
+            .withSymbolConfiguration(.init(pointSize: 13, weight: .medium))
+        back.target = self; back.action = #selector(goBack); back.isBordered = false; back.toolTip = "Zurück"
+        forward.image = NSImage(systemSymbolName: "chevron.forward", accessibilityDescription: "Vor")?
+            .withSymbolConfiguration(.init(pointSize: 13, weight: .medium))
+        forward.target = self; forward.action = #selector(goForward); forward.isBordered = false; forward.toolTip = "Vor"
+        for button in [back, forward] {
+            button.translatesAutoresizingMaskIntoConstraints = false
+            button.widthAnchor.constraint(equalToConstant: 28).isActive = true
+        }
+        let navigation = capsule([back, forward], insets: NSEdgeInsets(top: 0, left: 4, bottom: 0, right: 4))
+
+        // Adressfeld wie in Safari: eine Kapsel mit Symbol, Text und Neu-laden.
         address.placeholderString = "Adresse oder Suchbegriff"
-        address.bezelStyle = .roundedBezel
+        address.isBordered = false
+        address.drawsBackground = false
+        address.focusRingType = .none
+        address.font = .systemFont(ofSize: 13)
         address.delegate = self
         address.target = self
         address.action = #selector(openAddress)
         address.lineBreakMode = .byTruncatingTail
+        address.cell?.isScrollable = true
         address.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        address.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        addressIcon.contentTintColor = .secondaryLabelColor
+        addressIcon.setContentHuggingPriority(.required, for: .horizontal)
+        updateAddressIcon()
+        let reload = iconButton("arrow.clockwise", "Neu laden", #selector(reloadPage))
+        let addressBar = capsule([addressIcon, address, reload], spacing: 6,
+                                 insets: NSEdgeInsets(top: 0, left: 12, bottom: 0, right: 4))
+        addressBar.setContentHuggingPriority(.defaultLow, for: .horizontal)
 
         let eye = NSImageView(image: NSImage(systemSymbolName: "circle.lefthalf.filled", accessibilityDescription: "Durchsichtigkeit") ?? NSImage())
         eye.contentTintColor = .secondaryLabelColor
+        eye.setContentHuggingPriority(.required, for: .horizontal)
         opacity.target = self
         opacity.action = #selector(opacityChanged)
+        opacity.controlSize = .small
         opacity.toolTip = "Durchsichtigkeit"
         opacity.setAccessibilityLabel("Durchsichtigkeit")
-        opacity.widthAnchor.constraint(equalToConstant: 110).isActive = true
+        opacity.widthAnchor.constraint(equalToConstant: 90).isActive = true
+        let opacityGroup = capsule([eye, opacity], spacing: 8, insets: NSEdgeInsets(top: 0, left: 10, bottom: 0, right: 12))
 
-        let bar = NSStackView(views: [back, forward, reload, address, eye, opacity])
+        let bar = NSStackView(views: [navigation, addressBar, opacityGroup])
         bar.orientation = .horizontal
+        bar.distribution = .fill
         bar.spacing = 8
         bar.alignment = .centerY
-        bar.edgeInsets = NSEdgeInsets(top: 0, left: 78, bottom: 0, right: 12)
-
-        let chrome = NSVisualEffectView()
-        chrome.material = .titlebar
-        chrome.blendingMode = .behindWindow
-        chrome.state = .active
-        chrome.translatesAutoresizingMaskIntoConstraints = false
-        let sep = HairlineView()
+        bar.edgeInsets = NSEdgeInsets(top: 0, left: 78, bottom: 0, right: 10)
 
         let content = NSView()
+        let chrome: NSView
+        if #available(macOS 26.0, *) {
+            // Tahoe: Glas nur auf den Bedien-Kapseln, darunter die ruhige Fensterfläche.
+            chrome = CanvasView(color: .windowBackgroundColor)
+        } else {
+            let effect = NSVisualEffectView()
+            effect.material = .titlebar
+            effect.blendingMode = .behindWindow
+            effect.state = .active
+            chrome = effect
+        }
+        chrome.translatesAutoresizingMaskIntoConstraints = false
+        let sep = HairlineView()
         bar.translatesAutoresizingMaskIntoConstraints = false
         web.translatesAutoresizingMaskIntoConstraints = false
         content.addSubview(chrome)
@@ -516,11 +562,10 @@ final class OverlayPanel: NSPanel, WKNavigationDelegate, WKUIDelegate, NSTextFie
             chrome.topAnchor.constraint(equalTo: content.topAnchor),
             chrome.leadingAnchor.constraint(equalTo: content.leadingAnchor),
             chrome.trailingAnchor.constraint(equalTo: content.trailingAnchor),
-            chrome.heightAnchor.constraint(equalToConstant: 38),
+            chrome.heightAnchor.constraint(equalToConstant: 48),
             bar.leadingAnchor.constraint(equalTo: chrome.leadingAnchor),
             bar.trailingAnchor.constraint(equalTo: chrome.trailingAnchor),
             bar.centerYAnchor.constraint(equalTo: chrome.centerYAnchor),
-            bar.heightAnchor.constraint(equalToConstant: 30),
             sep.topAnchor.constraint(equalTo: chrome.bottomAnchor),
             sep.leadingAnchor.constraint(equalTo: content.leadingAnchor),
             sep.trailingAnchor.constraint(equalTo: content.trailingAnchor),
@@ -531,6 +576,14 @@ final class OverlayPanel: NSPanel, WKNavigationDelegate, WKUIDelegate, NSTextFie
         ])
         contentView = content
         updateButtons()
+    }
+
+    /// Schloss bei verschlüsselten Seiten, sonst Lupe – wie das Adressfeld in Safari.
+    private func updateAddressIcon() {
+        let secure = web.url?.scheme?.lowercased() == "https"
+        let name = web.url == nil ? "magnifyingglass" : (secure ? "lock.fill" : "globe")
+        addressIcon.image = NSImage(systemSymbolName: name, accessibilityDescription: secure ? "Sichere Verbindung" : nil)?
+            .withSymbolConfiguration(.init(pointSize: 11, weight: .medium))
     }
 
     func focusAddressIfEmpty() {
@@ -580,6 +633,7 @@ final class OverlayPanel: NSPanel, WKNavigationDelegate, WKUIDelegate, NSTextFie
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         if let url = webView.url { address.stringValue = url.absoluteString }
+        updateAddressIcon()
         updateButtons()
         pushDragBridgeState()
     }

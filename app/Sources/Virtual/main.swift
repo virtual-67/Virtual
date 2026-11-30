@@ -16,6 +16,12 @@ if let index = CommandLine.arguments.firstIndex(of: "--setup-d3dmetal") {
 }
 
 let app = NSApplication.shared
+// Für Prüf-Screenshots: VIRTUAL_APPEARANCE=light|dark erzwingt ein Erscheinungsbild, sonst folgt Virtual dem System.
+switch ProcessInfo.processInfo.environment["VIRTUAL_APPEARANCE"]?.lowercased() {
+case "light": app.appearance = NSAppearance(named: .aqua)
+case "dark": app.appearance = NSAppearance(named: .darkAqua)
+default: break
+}
 let delegate = AppDelegate()
 app.delegate = delegate
 app.setActivationPolicy(.regular)

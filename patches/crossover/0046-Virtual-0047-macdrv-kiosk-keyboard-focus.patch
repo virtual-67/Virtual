@@ -14,13 +14,34 @@ stuck down in Win32.
 - Allow non-disabled, foreground-eligible kiosk windows to become key again.
 - Clear cached/held modifier flags when key focus or activation leaves Wine
   and resync against live [NSEvent modifierFlags] on windowDidBecomeKey:.
+- Make lastFlagsChanged publicly writable so windows can clear it.
 - Restore key focus when virtualUpdateDesktop brings a visible window back
   onto the active input desktop while Wine is active without a key window.
 ---
+diff --git a/dlls/winemac.drv/cocoa_app.h b/dlls/winemac.drv/cocoa_app.h
+--- a/dlls/winemac.drv/cocoa_app.h
++++ b/dlls/winemac.drv/cocoa_app.h
+@@ -107,7 +107,7 @@
+ }
+ 
+ @property (nonatomic) CGEventSourceKeyboardType keyboardType;
+-@property (readonly, copy, nonatomic) NSEvent* lastFlagsChanged;
++@property (readwrite, copy, nonatomic) NSEvent* lastFlagsChanged;
+ @property (readonly, nonatomic) BOOL areDisplaysCaptured;
+ @property (readonly, nonatomic) BOOL displaysTemporarilyUncapturedForDialog;
+ @property (readonly, nonatomic) BOOL temporarilyIgnoreResignEventsForDialog;
 diff --git a/dlls/winemac.drv/cocoa_app.m b/dlls/winemac.drv/cocoa_app.m
 --- a/dlls/winemac.drv/cocoa_app.m
 +++ b/dlls/winemac.drv/cocoa_app.m
-@@ -2498,6 +2498,7 @@
+@@ -111,7 +111,6 @@
+ 
+ @interface WineApplicationController ()
+ 
+-@property (readwrite, copy, nonatomic) NSEvent* lastFlagsChanged;
+ @property (copy, nonatomic) NSArray* cursorFrames;
+ @property (retain, nonatomic) NSTimer* cursorTimer;
+ @property (retain, nonatomic) NSCursor* cursor;
+@@ -2512,6 +2511,7 @@
          macdrv_event* event;
          WineEventQueue* queue;
  
@@ -31,7 +52,7 @@ diff --git a/dlls/winemac.drv/cocoa_app.m b/dlls/winemac.drv/cocoa_app.m
 diff --git a/dlls/winemac.drv/cocoa_window.m b/dlls/winemac.drv/cocoa_window.m
 --- a/dlls/winemac.drv/cocoa_window.m
 +++ b/dlls/winemac.drv/cocoa_window.m
-@@ -1323,7 +1323,15 @@
+@@ -1319,7 +1319,15 @@
          else if (!hide && virtualDesktopHidden)
          {
              virtualDesktopHidden = NO;
@@ -48,7 +69,7 @@ diff --git a/dlls/winemac.drv/cocoa_window.m b/dlls/winemac.drv/cocoa_window.m
              virtualDesktopWasVisible = NO;
          }
      }
-@@ -2229,12 +2237,14 @@
+@@ -2225,12 +2233,14 @@
          CGEventRef cgevent;
          WineApplicationController* controller = [WineApplicationController sharedController];
  
@@ -65,7 +86,7 @@ diff --git a/dlls/winemac.drv/cocoa_window.m b/dlls/winemac.drv/cocoa_window.m
              controller.keyboardType = CGEventGetIntegerValueField(cgevent, kCGKeyboardEventKeyboardType);
  
          [queue postEvent:event];
-@@ -2550,6 +2560,7 @@
+@@ -2546,6 +2556,7 @@
          if (causing_becomeKeyWindow == self) return YES;
          if (self.disabled || self.noForeground) return NO;
          if ([self isKeyWindow]) return YES;
@@ -73,7 +94,7 @@ diff --git a/dlls/winemac.drv/cocoa_window.m b/dlls/winemac.drv/cocoa_window.m
  
          // If a window's collectionBehavior says it participates in cycling,
          // it must return YES from this method to actually be eligible.
-@@ -3019,7 +3030,7 @@
+@@ -3015,7 +3026,7 @@
          [self postKeyEvent:theEvent];
      }
  
@@ -82,7 +103,7 @@ diff --git a/dlls/winemac.drv/cocoa_window.m b/dlls/winemac.drv/cocoa_window.m
      {
          static const struct {
              NSUInteger  mask;
-@@ -3036,7 +3047,7 @@
+@@ -3032,7 +3043,7 @@
              { NX_DEVICERCMDKEYMASK,     kVK_RightCommand },
          };
  
@@ -91,7 +112,7 @@ diff --git a/dlls/winemac.drv/cocoa_window.m b/dlls/winemac.drv/cocoa_window.m
          NSUInteger changed;
          int i, last_changed;
  
-@@ -3084,6 +3095,11 @@
+@@ -3080,6 +3091,11 @@
          }
      }
  
@@ -103,7 +124,7 @@ diff --git a/dlls/winemac.drv/cocoa_window.m b/dlls/winemac.drv/cocoa_window.m
      - (void) applicationWillHide
      {
          savedVisibleState = [self isVisible];
-@@ -3134,9 +3150,8 @@
+@@ -3130,9 +3146,8 @@
      - (void)windowDidBecomeKey:(NSNotification *)notification
      {
          WineApplicationController* controller = [WineApplicationController sharedController];
@@ -115,7 +136,7 @@ diff --git a/dlls/winemac.drv/cocoa_window.m b/dlls/winemac.drv/cocoa_window.m
  
          /* CrossOver Hack #18896: don't return here based on causing_becomeKeyWindow */
  
-@@ -3247,10 +3262,16 @@
+@@ -3243,10 +3258,16 @@
      - (void)windowDidResignKey:(NSNotification *)notification
      {
          macdrv_event* event;

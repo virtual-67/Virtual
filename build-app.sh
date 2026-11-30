@@ -21,6 +21,14 @@ echo "==> Baue App-Bundle…"
 rm -rf "$BUNDLE"
 mkdir -p "$CONTENTS/MacOS" "$CONTENTS/Resources"
 cp "$BIN" "$CONTENTS/MacOS/Virtual"
+# SwiftPM trägt das Mindest-System (13.0) auch als SDK-Version ein. macOS 26+ zeigt solche Apps im
+# Kompatibilitätsmodus ohne Liquid Glass – darum die echte SDK-Version eintragen (Mindest-System bleibt 13.0).
+SDK_VERSION="$(xcrun --sdk macosx --show-sdk-version 2>/dev/null || true)"
+if [ -n "$SDK_VERSION" ] && xcrun --find vtool >/dev/null 2>&1; then
+    xcrun vtool -set-build-version macos 13.0 "$SDK_VERSION" -replace \
+        -output "$CONTENTS/MacOS/Virtual.sdk" "$CONTENTS/MacOS/Virtual" \
+        && mv "$CONTENTS/MacOS/Virtual.sdk" "$CONTENTS/MacOS/Virtual"
+fi
 
 # Icon, falls vorhanden
 if [ -f "$ROOT/app/Resources/AppIcon.icns" ]; then
