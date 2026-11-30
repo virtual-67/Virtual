@@ -19,6 +19,7 @@ final class OverlayController {
         var modifiers: UInt32
         var title: String
         static var standard: Shortcut { Shortcut(key: keyCodeForZ(), modifiers: UInt32(cmdKey | optionKey), title: "⌥⌘Z") }
+        static var browserStandard: Shortcut { Shortcut(key: keyCodeForZ(), modifiers: UInt32(controlKey | optionKey), title: "⌃⌥Z") }
         private static func keyCodeForZ() -> UInt32 {
             guard let source = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue(),
                   let property = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData) else { return 6 }
@@ -72,11 +73,17 @@ final class OverlayController {
         if let hotkey { UnregisterEventHotKey(hotkey) }
         hotkey = candidate
         registered = (shortcut.key, shortcut.modifiers)
-        update()
+    }
+
+    func unregisterShortcut() {
+        if let hotkey { UnregisterEventHotKey(hotkey) }
+        hotkey = nil
+        registered = nil
     }
 
     /// Registriert die Kombination, solange Programme laufen; danach ist sie wieder frei.
     func update() {
+        guard !ShortcutRecorder.isCapturing else { return }
         if Settings.shared.overlayEnabled && Launcher.shared.hasRunning {
             if hotkey == nil { try? configure(Settings.shared.overlayShortcut) }
         } else {
@@ -97,8 +104,11 @@ final class OverlayController {
 
 /// Erfasst echte Tastencodes statt textbasierter Kombinationen; funktioniert auch außerhalb Virtual.
 final class ShortcutRecorder: NSButton {
+    private(set) static var isCapturing = false
     var shortcut: OverlayController.Shortcut { didSet { if !recording { title = shortcut.title } } }
     private var recording = false
+    private var monitor: Any?
+    private var focusObserver: NSObjectProtocol?
     override var acceptsFirstResponder: Bool { true }
 
     init(shortcut: OverlayController.Shortcut = Settings.shared.overlayShortcut,
@@ -112,14 +122,49 @@ final class ShortcutRecorder: NSButton {
         setAccessibilityLabel(label)
     }
     required init?(coder: NSCoder) { fatalError() }
-    @objc private func record() { recording = true; title = "Jetzt Tasten drücken…"; window?.makeFirstResponder(self) }
-    override func resignFirstResponder() -> Bool { recording = false; title = shortcut.title; return super.resignFirstResponder() }
+    @objc private func record() {
+        if recording { endRecording(); return }
+        window?.makeFirstResponder(self)
+        recording = true
+        Self.isCapturing = true
+        title = "Jetzt Tasten drücken…"
+        OverlayController.shared.unregisterShortcut()
+        BrowserOverlay.shared.unregisterShortcut()
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self, self.recording else { return event }
+            self.capture(event)
+            return nil
+        }
+        focusObserver = NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification,
+                                                               object: window, queue: .main) { [weak self] _ in
+            self?.endRecording()
+        }
+    }
+
+    private func endRecording() {
+        guard recording else { return }
+        recording = false
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        monitor = nil
+        if let focusObserver { NotificationCenter.default.removeObserver(focusObserver) }
+        focusObserver = nil
+        Self.isCapturing = false
+        title = shortcut.title
+        OverlayController.shared.update()
+        BrowserOverlay.shared.update()
+    }
+
+    override func resignFirstResponder() -> Bool { endRecording(); return super.resignFirstResponder() }
     override func keyDown(with event: NSEvent) {
         guard recording else { super.keyDown(with: event); return }
-        if event.keyCode == 53 { recording = false; title = shortcut.title; return }
+        capture(event)
+    }
+
+    private func capture(_ event: NSEvent) {
+        if event.keyCode == 53 { endRecording(); return }
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         guard flags.contains(.command) || flags.contains(.control),
-              let text = event.charactersIgnoringModifiers, !text.isEmpty else { NSSound.beep(); return }
+              let text = event.characters(byApplyingModifiers: []), !text.isEmpty else { NSSound.beep(); return }
         var mods: UInt32 = 0
         var display = ""
         if flags.contains(.control) { mods |= UInt32(controlKey); display += "⌃" }
@@ -127,7 +172,6 @@ final class ShortcutRecorder: NSButton {
         if flags.contains(.shift) { mods |= UInt32(shiftKey); display += "⇧" }
         if flags.contains(.command) { mods |= UInt32(cmdKey); display += "⌘" }
         shortcut = .init(key: UInt32(event.keyCode), modifiers: mods, title: display + text.uppercased())
-        recording = false
-        title = shortcut.title
+        endRecording()
     }
 }

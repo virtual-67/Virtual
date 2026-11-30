@@ -1,5 +1,5 @@
 import XCTest
-@testable import WinMacVirtual
+@testable import Virtual
 
 final class HousekeeperTests: XCTestCase {
     private let room = Room(name: "Standard", prefixPath: "/tmp/virtual-housekeeper-test/prefix")

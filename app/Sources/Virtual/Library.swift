@@ -72,7 +72,7 @@ final class Library {
         programs.sort { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }
 
-    static let didChange = Notification.Name("WinMacVirtual.library.didChange")
+    static let didChange = Notification.Name("Virtual.library.didChange")
 
     func programs(in room: Room) -> [Program] {
         programs.filter { RoomStore.shared.room(id: $0.roomID).id == room.id }

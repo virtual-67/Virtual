@@ -92,13 +92,14 @@ enum AppScanner {
                 guard !isAuxiliaryName(name), !isAuxiliaryName(url.deletingPathExtension().lastPathComponent) else { return }
                 found.append((name, url.standardizedFileURL.path))
             }
-            for raw in text.components(separatedBy: .newlines) {
+            for raw in text.split(whereSeparator: \.isNewline) {
                 let line = raw.trimmingCharacters(in: .whitespacesAndNewlines)
                 if line.hasPrefix("["), let end = line.firstIndex(of: "]") {
                     finish()
                     section = String(line[line.index(after: line.startIndex)..<end]).replacingOccurrences(of: "\\\\", with: "\\").lowercased()
                     values = [:]
-                } else if let equal = line.firstIndex(of: "=") {
+                } else if (section.contains("\\currentversion\\app paths\\") || section.contains("\\currentversion\\uninstall\\")),
+                          let equal = line.firstIndex(of: "=") {
                     let key = String(line[..<equal])
                     let encoded = String(line[line.index(after: equal)...])
                     let name = key == "@" ? "" : (try? JSONDecoder().decode(String.self, from: Data(key.utf8)))?.lowercased()
@@ -132,7 +133,12 @@ enum AppScanner {
     @discardableResult
     static func refresh(_ room: Room, announce: Bool = true) -> [Program] {
         guard room.isReady else { return [] }
-        let added = Library.shared.syncDetected(scan(room), in: room)
+        return apply(scan(room), in: room, announce: announce)
+    }
+
+    @discardableResult
+    static func apply(_ detected: [(name: String, path: String)], in room: Room, announce: Bool = true) -> [Program] {
+        let added = Library.shared.syncDetected(detected, in: room)
         if announce, !added.isEmpty {
             NotificationCenter.default.post(name: RoomWatcher.didFindApps, object: nil,
                                             userInfo: ["room": room.id, "names": added.map(\.name)])
@@ -145,10 +151,28 @@ enum AppScanner {
 /// Beobachtet die Verknüpfungsordner aller Räume und sucht bei Änderungen nach neuen Apps.
 final class RoomWatcher {
     static let shared = RoomWatcher()
-    static let didFindApps = Notification.Name("WinMacVirtual.rooms.didFindApps")
+    static let didFindApps = Notification.Name("Virtual.rooms.didFindApps")
 
     private var streams: [UUID: FSEventStreamRef] = [:]
     private var pending: Set<UUID> = []
+    private let scanning = DispatchQueue(label: "Virtual.app-discovery", qos: .utility)
+
+    /// Browser caches, logs and clipboard activity do not install applications.
+    /// Keep watching the prefix so newly created Start menu folders are still found.
+    static func shouldRescan(path: String, in room: Room) -> Bool {
+        let root = room.prefixURL.standardizedFileURL.path.lowercased()
+        let path = URL(fileURLWithPath: path).standardizedFileURL.path.lowercased()
+        guard path.hasPrefix(root + "/") else { return path == root }
+        let relative = String(path.dropFirst(root.count + 1))
+        if ["system.reg", "user.reg"].contains(relative) { return true }
+        var targets = ["drive_c/programdata/microsoft/windows/start menu/programs", "drive_c/users/public/desktop"]
+        let parts = relative.split(separator: "/")
+        if parts.count >= 3, parts[0] == "drive_c", parts[1] == "users", parts[2] != "public" {
+            let user = "drive_c/users/" + String(parts[2])
+            targets += [user + "/appdata/roaming/microsoft/windows/start menu/programs", user + "/desktop"]
+        }
+        return targets.contains { relative == $0 || relative.hasPrefix($0 + "/") || $0.hasPrefix(relative + "/") }
+    }
 
     func start() {
         NotificationCenter.default.addObserver(forName: RoomStore.didChange, object: nil, queue: .main) { [weak self] _ in
@@ -190,15 +214,23 @@ final class RoomWatcher {
         var context = FSEventStreamContext(version: 0, info: Unmanaged.passUnretained(self).toOpaque(),
                                            retain: nil, release: nil, copyDescription: nil)
         let roomID = room.id
-        let callback: FSEventStreamCallback = { stream, info, _, _, _, _ in
+        let callback: FSEventStreamCallback = { stream, info, count, eventPaths, flags, _ in
             guard let info else { return }
             let watcher = Unmanaged<RoomWatcher>.fromOpaque(info).takeUnretainedValue()
-            guard let roomID = watcher.streams.first(where: { $0.value == stream })?.key else { return }
-            watcher.changed(roomID)
+            guard let roomID = watcher.streams.first(where: { $0.value == stream })?.key,
+                  let room = RoomStore.shared.rooms.first(where: { $0.id == roomID }) else { return }
+            let paths = unsafeBitCast(eventPaths, to: NSArray.self) as? [String] ?? []
+            let lostEvents = FSEventStreamEventFlags(kFSEventStreamEventFlagMustScanSubDirs |
+                kFSEventStreamEventFlagUserDropped | kFSEventStreamEventFlagKernelDropped | kFSEventStreamEventFlagRootChanged)
+            if (0..<count).contains(where: { flags[$0] & lostEvents != 0 }) ||
+                paths.contains(where: { RoomWatcher.shouldRescan(path: $0, in: room) }) {
+                watcher.changed(roomID)
+            }
         }
         guard let stream = FSEventStreamCreate(nil, callback, &context, watched as CFArray,
                                                FSEventStreamEventId(kFSEventStreamEventIdSinceNow), 1.0,
-                                               FSEventStreamCreateFlags(kFSEventStreamCreateFlagFileEvents)) else { return }
+                                               FSEventStreamCreateFlags(kFSEventStreamCreateFlagFileEvents |
+                                                   kFSEventStreamCreateFlagUseCFTypes)) else { return }
         FSEventStreamSetDispatchQueue(stream, .main)
         FSEventStreamStart(stream)
         streams[roomID] = stream
@@ -213,7 +245,15 @@ final class RoomWatcher {
             guard let self else { return }
             let rooms = RoomStore.shared.rooms.filter { self.pending.contains($0.id) }
             self.pending.removeAll()
-            for room in rooms { AppScanner.refresh(room) }
+            for room in rooms where room.isReady {
+                self.scanning.async {
+                    let detected = AppScanner.scan(room)
+                    DispatchQueue.main.async {
+                        guard RoomStore.shared.rooms.contains(where: { $0.id == room.id && $0.prefixPath == room.prefixPath }) else { return }
+                        AppScanner.apply(detected, in: room)
+                    }
+                }
+            }
         }
     }
 }

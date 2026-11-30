@@ -14,9 +14,9 @@ final class PrefixSetup {
             }
         }
     }
-    static let didLog = Notification.Name("WinMacVirtual.prefix.didLog")
-    static let didFinish = Notification.Name("WinMacVirtual.prefix.didFinish")
-    static let didChange = Notification.Name("WinMacVirtual.prefix.didChange")
+    static let didLog = Notification.Name("Virtual.prefix.didLog")
+    static let didFinish = Notification.Name("Virtual.prefix.didFinish")
+    static let didChange = Notification.Name("Virtual.prefix.didChange")
     private static var active: [UUID: PrefixSetup] = [:]
     private static var waiting: [UUID: [(Error?) -> Void]] = [:]
     private static var waitTimers: [UUID: Timer] = [:]

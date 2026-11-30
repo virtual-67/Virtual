@@ -1,0 +1,42 @@
+Subject: [PATCH] winemac: Release D3DMetal client surfaces after win_data_mutex
+
+macdrv_DestroyWindow released the window's D3DMetal client surfaces while holding
+win_data_mutex. Dropping the last reference takes win32u's surfaces_lock, while
+client_surface_present (CLIENT_SURFACE_PRESENTED events) holds surfaces_lock and then
+takes win_data_mutex. A popup closed on one thread while another thread handled a
+present event deadlocked both (CEF <select> popups).
+
+winrt/tests/surface_destroy_race.c: before, hang at the first popup; after,
+6 of 7 one-minute runs pass (one unexplained stall after 350 popups).
+---
+diff --git a/dlls/winemac.drv/window.c b/dlls/winemac.drv/window.c
+index c3986f8..ec47b29 100644
+--- a/dlls/winemac.drv/window.c
++++ b/dlls/winemac.drv/window.c
+@@ -1360,6 +1360,7 @@ LRESULT macdrv_DesktopWindowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
+ void macdrv_DestroyWindow(HWND hwnd)
+ {
+     struct macdrv_win_data *data;
++    CFMutableArrayRef d3dmetal_client_surfaces;
+ 
+     TRACE("%p\n", hwnd);
+ 
+@@ -1371,11 +1372,17 @@ void macdrv_DestroyWindow(HWND hwnd)
+     destroy_cocoa_window(data);
+ 
+     /* CW HACK 22435 */
+-    if (data->d3dmetal_client_surfaces) CFRelease(data->d3dmetal_client_surfaces);
++    d3dmetal_client_surfaces = data->d3dmetal_client_surfaces;
++    data->d3dmetal_client_surfaces = NULL;
+ 
+     CFDictionaryRemoveValue(win_datas, hwnd);
+     release_win_data(data);
+     free(data);
++
++    /* Releasing the last reference takes win32u's surfaces_lock, and presenting takes that
++     * lock before win_data_mutex. Release only after win_data_mutex is dropped, otherwise a
++     * popup closing on one thread deadlocks with a present on another. */
++    if (d3dmetal_client_surfaces) CFRelease(d3dmetal_client_surfaces);
+ }
+ 
+ 

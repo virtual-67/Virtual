@@ -1,5 +1,5 @@
 import XCTest
-@testable import WinMacVirtual
+@testable import Virtual
 
 final class D3DMetalTests: XCTestCase {
     func testVersionFromApplesFileNames() {

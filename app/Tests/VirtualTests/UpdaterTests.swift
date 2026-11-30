@@ -1,5 +1,5 @@
 import XCTest
-@testable import WinMacVirtual
+@testable import Virtual
 
 final class UpdaterTests: XCTestCase {
     private var root: URL!
@@ -48,6 +48,13 @@ final class UpdaterTests: XCTestCase {
         XCTAssertEqual(Updater.appArchive(in: ["Virtual-Engine-1a2b.zip", "engine.json", "Virtual-0.8.0.zip"], version: "0.8.0"), "Virtual-0.8.0.zip")
         XCTAssertEqual(Updater.appArchive(in: ["Virtual-0.6.0.zip", "Virtual.verified.json"], version: "0.6.0"), "Virtual-0.6.0.zip")
         XCTAssertNil(Updater.appArchive(in: ["Virtual-Engine-1a2b.zip", "engine.json"], version: "0.8.0"))
+    }
+
+    func testPublicReleaseRedirectNeedsNoGitHubAPI() throws {
+        XCTAssertEqual(try Updater.versionFromReleasePage(URL(string: "https://github.com/nyra-grz/Virtual/releases/tag/v0.9.7")!), "0.9.7")
+        XCTAssertThrowsError(try Updater.versionFromReleasePage(URL(string: "https://github.com/login")!))
+        XCTAssertThrowsError(try Updater.versionFromReleasePage(URL(string: "https://example.com/nyra-grz/Virtual/releases/tag/v0.9.7")!))
+        XCTAssertThrowsError(try Updater.versionFromReleasePage(URL(string: "https://github.com/nyra-grz/Virtual/releases/tag/preview")!))
     }
 
     func testSameEngineIsClonedWithoutDownload() throws {

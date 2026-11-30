@@ -27,7 +27,7 @@ final class Room: Codable {
 /// die bisherige Windows-Umgebung unter ~/WinMac_Virtual/prefix.
 final class RoomStore {
     static let shared = RoomStore()
-    static let didChange = Notification.Name("WinMacVirtual.rooms.didChange")
+    static let didChange = Notification.Name("Virtual.rooms.didChange")
 
     private(set) var rooms: [Room] = []
 

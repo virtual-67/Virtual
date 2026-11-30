@@ -527,7 +527,7 @@ audio_test() {
     fi
 }
 audio_test
-# WinRT-Projektion und echte Geräte einschließlich des SEB-Suchwegs für WLAN.
+# WinRT-Projektion und echte Geräte einschließlich WLAN-Abfrage.
 # wifi.c verändert ohne ausdrückliches --change-network keine Netzwerkverbindung.
 for probe in projection network devices wifi; do
     if ! command -v x86_64-w64-mingw32-gcc >/dev/null 2>&1; then

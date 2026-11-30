@@ -1,5 +1,5 @@
 import XCTest
-@testable import WinMacVirtual
+@testable import Virtual
 
 final class WindowsIconTests: XCTestCase {
     /// Minimale .lnk nach MS-SHLLINK: Kopf, Arbeitsordner, Argumente und Symbol als Unicode-Zeichenketten.

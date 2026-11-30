@@ -7,7 +7,7 @@ A program next to libcef.dll/chrome_elf.dll (or icudtl.dat + resources.pak) got
 CrashRpt CrashSender.exe sits next to the game's CEF copy, rejects the extra
 arguments and exits; the game then waits for it forever during crInstall.
 The folder markers now only count when the image links libcef/chrome_elf
-(directly or delay-loaded), is a .NET image (CefSharp, e.g. Safe Exam Browser)
+(directly or delay-loaded), is a .NET image (CefSharp)
 or exports napi_module_register (Node/Electron). Known browser executable names
 and the Electron fuse detection are unchanged.
 

@@ -335,9 +335,6 @@ Native .NET Framework 4.8 and the WinRT bridge belong to the shared baseline and
 are supplied to every room automatically. There is no separate installation tile
 and no opt-in room profile. Preparation may take several minutes the first time.
 
-This adds API compatibility. Exam deployment still depends on the school's SEB
-configuration and supported platforms; Virtual does not alter SEB or its checks.
-
 
 ## Updates
 

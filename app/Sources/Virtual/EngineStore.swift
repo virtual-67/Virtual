@@ -5,7 +5,7 @@ import Foundation
 /// bei Updates ersetzt. Dort ist sie auch beschreibbar, wenn die App schreibgeschützt läuft (etwa
 /// direkt aus „Downloads“ gestartet). Apps mit Engine im Bundle brauchen das nicht.
 enum EngineStore {
-    static let didChange = Notification.Name("WinMacVirtual.engine.didChange")
+    static let didChange = Notification.Name("Virtual.engine.didChange")
 
     static var folder: URL {
         if let path = ProcessInfo.processInfo.environment["WINMAC_ENGINE_STORE"] { return URL(fileURLWithPath: path) }
@@ -35,7 +35,7 @@ enum EngineStore {
         let zip = work.appendingPathComponent("engine.zip")
         let size = ByteCountFormatter.string(fromByteCount: manifest.size, countStyle: .file)
         progress("Lade die Windows-Engine (\(size)) …", nil)
-        try Updater.download(manifest.url, to: zip) { progress("Lade die Windows-Engine (\(size)) …", $0) }
+        try Updater.download(manifest.url, to: zip, expectedSize: manifest.size) { progress("Lade die Windows-Engine (\(size)) …", $0) }
         progress("Prüfe die Engine …", nil)
         try Updater.verify(zip, against: manifest)
         progress("Entpacke die Engine …", nil)

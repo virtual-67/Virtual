@@ -2,7 +2,7 @@ winemac, win32u: Windows desktops and kiosk windows as overlay.
 - Only the input desktop's windows are visible, as on Windows: win32u's NtUserSwitchDesktop
   calls the new user driver entry pSwitchDesktop (WINE_GDI_DRIVER_VERSION 109); winemac tells
   all processes of the prefix through a distributed notification, and each window knows its
-  desktop. Kiosk/exam software that switches to its own desktop no longer shows its controller
+  desktop. Kiosk software that switches to its own desktop no longer shows its controller
   windows from the default desktop.
 - With VIRTUAL_KIOSK_OVERLAY set (Virtual does that), windows of such a kiosk desktop and
   borderless full-screen windows stay above normal Mac apps even when another app is active,
@@ -206,7 +206,7 @@ index 7d6d7044..abd77a29 100644
 +    virtual_input_desktop = [name copy];
 +}
 +
-+/* A program switched to a desktop of its own (kiosk and exam software does that). */
++/* A program switched to a desktop of its own (kiosk software does that). */
 +static BOOL virtual_kiosk_desktop_active(void)
 +{
 +    return virtual_input_desktop && [virtual_input_desktop caseInsensitiveCompare:@"Default"] != NSOrderedSame;

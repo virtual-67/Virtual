@@ -56,7 +56,7 @@ echo "==> Prüfe das vollständige Bundle (App + Engine)"
 mkdir -p "$OUT/full"
 cp -cR "$OUT/Virtual.app" "$OUT/full/Virtual.app"
 cp -cR "$OUT/Engine" "$OUT/full/Virtual.app/Contents/Resources/Engine"
-codesign --force --deep --sign - "$OUT/full/Virtual.app" >/dev/null
+codesign --force --deep --sign "$(scripts/sign-identity.sh)" "$OUT/full/Virtual.app" >/dev/null
 ditto -c -k --keepParent "$OUT/full/Virtual.app" "$OUT/Virtual-$VERSION.zip"
 python3 scripts/check-bundle.py "$OUT/full/Virtual.app" --receipt "$OUT/Virtual.verified.json"
 

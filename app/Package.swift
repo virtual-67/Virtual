@@ -2,13 +2,13 @@
 import PackageDescription
 
 let package = Package(
-    name: "WinMacVirtual",
+    name: "Virtual",
     platforms: [.macOS(.v13)],
     targets: [
         .executableTarget(
-            name: "WinMacVirtual",
-            path: "Sources/WinMacVirtual"
+            name: "Virtual",
+            path: "Sources/Virtual"
         ),
-        .testTarget(name: "WinMacVirtualTests", dependencies: ["WinMacVirtual"])
+        .testTarget(name: "VirtualTests", dependencies: ["Virtual"])
     ]
 )

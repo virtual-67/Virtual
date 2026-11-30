@@ -1,5 +1,5 @@
-/* Synthetic desktop lifecycle regression. No application names, kiosk settings
- * or examination software. Only windows owned by this test are created. */
+/* Synthetic desktop lifecycle regression. No application names or kiosk
+ * settings. Only windows owned by this test are created. */
 #include <windows.h>
 #include <stdio.h>
 #include <string.h>

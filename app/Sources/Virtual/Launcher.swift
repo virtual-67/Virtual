@@ -5,12 +5,12 @@ import AppKit
 final class Launcher {
     static let shared = Launcher()
 
-    static let didChange = Notification.Name("WinMacVirtual.launcher.didChange")
+    static let didChange = Notification.Name("Virtual.launcher.didChange")
     /// userInfo: ["programID": UUID, "line": String] – eine neue Logzeile.
-    static let didLog = Notification.Name("WinMacVirtual.launcher.didLog")
+    static let didLog = Notification.Name("Virtual.launcher.didLog")
     /// userInfo: ["room": UUID] – ein Programm oder Werkzeug in diesem Raum ist beendet.
-    static let didFinishInRoom = Notification.Name("WinMacVirtual.launcher.didFinishInRoom")
-    static let didFail = Notification.Name("WinMacVirtual.launcher.didFail")
+    static let didFinishInRoom = Notification.Name("Virtual.launcher.didFinishInRoom")
+    static let didFail = Notification.Name("Virtual.launcher.didFail")
 
     struct Running {
         let process: Process
@@ -422,7 +422,7 @@ final class Launcher {
 /// (stdout/stderr zeigen direkt darauf); hier wird nur für die Live-Anzeige mitgelesen und
 /// am Ende der Footer angehängt. Mitlesen und Abschluss laufen auf einer seriellen Queue.
 private final class ProgramOutput: @unchecked Sendable {
-    private let queue = DispatchQueue(label: "WinMacVirtual.launcher.output")
+    private let queue = DispatchQueue(label: "Virtual.launcher.output")
     private let log: FileHandle
     private let reader: FileHandle
     private let programID: UUID

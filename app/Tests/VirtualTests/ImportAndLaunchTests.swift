@@ -1,5 +1,5 @@
 import XCTest
-@testable import WinMacVirtual
+@testable import Virtual
 
 final class ImportAndLaunchTests: XCTestCase {
     private var root: URL!
@@ -200,6 +200,34 @@ final class ImportAndLaunchTests: XCTestCase {
         let apps = AppScanner.scan(room)
         XCTAssertEqual(apps.count, 1)
         XCTAssertEqual(apps.first?.path, exe.path)
+    }
+
+    func testDiscoveryIgnoresBrowserActivityButFindsNewShortcutFoldersAndRegistry() {
+        let room = room()
+        for path in ["drive_c/users/Test/AppData/Local/ExampleBrowser/Logs/client.log",
+                     "drive_c/users/Test/AppData/Local/Microsoft/Edge/User Data/Cache/data_0",
+                     "drive_c/windows/temp/session.tmp", "userdef.reg"] {
+            XCTAssertFalse(RoomWatcher.shouldRescan(path: room.prefixURL.appendingPathComponent(path).path, in: room), path)
+        }
+        for path in ["system.reg", "user.reg", "drive_c/users/NewUser",
+                     "drive_c/ProgramData/Microsoft/Windows/Start Menu/Programs/New App.lnk",
+                     "drive_c/users/Test/AppData/Roaming/Microsoft/Windows/Start Menu",
+                     "drive_c/users/Public/Desktop/App.lnk"] {
+            XCTAssertTrue(RoomWatcher.shouldRescan(path: room.prefixURL.appendingPathComponent(path).path, in: room), path)
+        }
+        XCTAssertFalse(RoomWatcher.shouldRescan(path: room.prefixURL.path + "-other/system.reg", in: room))
+    }
+
+    func testRegistryDiscoveryKeepsAppSectionsSeparateFromUnrelatedValues() throws {
+        let room = room()
+        let exe = room.driveC.appendingPathComponent("Program Files/Editor/editor.exe")
+        try write("app", to: exe)
+        let path = String(decoding: try JSONEncoder().encode("C:\\Program Files\\Editor\\editor.exe"), as: UTF8.self)
+        let reg = "[Software\\\\Unrelated]\r\n@=\(path)\r\n" +
+            "[Software\\\\Microsoft\\\\Windows\\\\CurrentVersion\\\\App Paths\\\\editor.exe]\r\n@=\(path)\r\n" +
+            "[Software\\\\UnrelatedAgain]\r\n@=\"missing.exe\"\r\n"
+        try write(reg, to: room.prefixURL.appendingPathComponent("system.reg"))
+        XCTAssertEqual(AppScanner.scan(room).map(\.path), [exe.path])
     }
 
     func testOnlyOldProgramLogsArePruned() throws {

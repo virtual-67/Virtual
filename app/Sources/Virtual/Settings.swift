@@ -8,6 +8,25 @@ final class Settings {
 
     private let defaults = UserDefaults.standard
 
+    private init() {
+        Self.migrateLegacyPreferencesIfNeeded(into: defaults)
+    }
+
+    /// Übernimmt einmalig bestehende Einstellungen aus der früheren Bundle-ID,
+    /// ohne bereits unter `com.oezdek.virtual` gesetzte Werte zu überschreiben.
+    static func migrateLegacyPreferencesIfNeeded(into defaults: UserDefaults,
+                                                 legacySuiteName: String = "com.oezdek.winmacvirtual",
+                                                 bundleIdentifier: String? = Bundle.main.bundleIdentifier) {
+        let marker = "didMigrateLegacyBundleDefaults"
+        guard bundleIdentifier == "com.oezdek.virtual", !defaults.bool(forKey: marker) else { return }
+        if let legacy = UserDefaults(suiteName: legacySuiteName)?.persistentDomain(forName: legacySuiteName) {
+            for (key, value) in legacy where defaults.object(forKey: key) == nil {
+                defaults.set(value, forKey: key)
+            }
+        }
+        defaults.set(true, forKey: marker)
+    }
+
     enum Key {
         static let runtimePath = "runtimePath"
         static let prefixPath   = "prefixPath"
@@ -118,7 +137,7 @@ final class Settings {
         get { defaults.object(forKey: "metalHUD") as? Bool ?? false }
         set { defaults.set(newValue, forKey: "metalHUD") }
     }
-    /// Browser-Overlay über allen Fenstern (eigene Tastenkombination, Standard ⌃⌥B).
+    /// Browser-Overlay über allen Fenstern (eigene Tastenkombination, Standard ⌃⌥Z).
     var browserOverlayEnabled: Bool {
         get { defaults.object(forKey: "browserOverlayEnabled") as? Bool ?? true }
         set { defaults.set(newValue, forKey: "browserOverlayEnabled") }
@@ -127,11 +146,14 @@ final class Settings {
     var browserOverlayShortcut: OverlayController.Shortcut {
         get {
             guard defaults.object(forKey: "browserOverlayKey") != nil else {
-                return .init(key: UInt32(kVK_ANSI_B), modifiers: UInt32(controlKey | optionKey), title: "⌃⌥B")
+                return .browserStandard
             }
+            if defaults.integer(forKey: "browserOverlayKey") == kVK_ANSI_B,
+               defaults.integer(forKey: "browserOverlayModifiers") == Int(controlKey | optionKey),
+               defaults.string(forKey: "browserOverlayTitle") == "⌃⌥B" { return .browserStandard }
             return .init(key: UInt32(defaults.integer(forKey: "browserOverlayKey")),
                          modifiers: UInt32(defaults.integer(forKey: "browserOverlayModifiers")),
-                         title: defaults.string(forKey: "browserOverlayTitle") ?? "⌃⌥B")
+                         title: defaults.string(forKey: "browserOverlayTitle") ?? "⌃⌥Z")
         }
         set {
             defaults.set(Int(newValue.key), forKey: "browserOverlayKey")

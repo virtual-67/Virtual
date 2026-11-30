@@ -224,20 +224,37 @@ final class Updater {
     // MARK: - Ablauf (blockierend, nicht auf dem Main-Thread aufrufen)
 
     func latestRelease() throws -> Release {
-        var request = URLRequest(url: URL(string: "https://api.github.com/repos/\(Self.repo)/releases/latest")!)
-        request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-        let data = try Self.fetch(request)
-        let decoder = JSONDecoder()
-        decoder.keyDecodingStrategy = .convertFromSnakeCase
-        let api = try decoder.decode(APIRelease.self, from: data)
-        let version = Self.plain(api.tagName)
-        guard let zip = Self.appArchive(in: api.assets.map(\.name), version: version),
-              let archive = api.assets.first(where: { $0.name == zip })?.browserDownloadUrl else { throw UpdateError.noArchive }
-        var engine: EngineManifest?
-        if let manifest = api.assets.first(where: { $0.name == "engine.json" }) {
-            engine = try JSONDecoder().decode(EngineManifest.self, from: Self.fetch(URLRequest(url: manifest.browserDownloadUrl)))
-        }
-        return Release(version: version, notes: api.body ?? "", archive: archive, engine: engine)
+        // The public latest-release redirect works without a GitHub API token
+        // or API quota. A failed check remains separate from local app launches.
+        var request = URLRequest(url: URL(string: "https://github.com/\(Self.repo)/releases/latest")!)
+        request.httpMethod = "HEAD"
+        request.timeoutInterval = 20
+        let reply = Box<(URLResponse?, Error?)>()
+        let done = DispatchSemaphore(value: 0)
+        URLSession.shared.dataTask(with: request) { _, response, error in
+            reply.value = (response, error)
+            done.signal()
+        }.resume()
+        done.wait()
+        if let error = reply.value?.1 { throw error }
+        let status = (reply.value?.0 as? HTTPURLResponse)?.statusCode ?? 0
+        guard status == 200, let page = reply.value?.0?.url else { throw UpdateError.server(status) }
+        let version = try Self.versionFromReleasePage(page)
+        let releases = page.deletingLastPathComponent().deletingLastPathComponent()
+        let download = releases.appendingPathComponent("download").appendingPathComponent("v" + version)
+        let archive = download.appendingPathComponent("Virtual-\(version).zip")
+        let manifest = try JSONDecoder().decode(EngineManifest.self,
+                       from: Self.fetch(URLRequest(url: download.appendingPathComponent("engine.json"))))
+        return Release(version: version, notes: "", archive: archive, engine: manifest)
+    }
+
+    static func versionFromReleasePage(_ page: URL) throws -> String {
+        let parts = page.pathComponents
+        guard page.scheme == "https", page.host == "github.com", parts.count >= 6,
+              parts[parts.count - 3] == "releases", parts[parts.count - 2] == "tag" else { throw UpdateError.noArchive }
+        let version = Self.plain(page.lastPathComponent)
+        guard version.range(of: #"^\d+\.\d+\.\d+$"#, options: .regularExpression) != nil else { throw UpdateError.noArchive }
+        return version
     }
 
     /// Das App-Archiv eines Releases: Virtual-<Version>.zip, sonst ein anderes .zip außer der Engine.
@@ -272,7 +289,7 @@ final class Updater {
             try Self.assembleEngine(in: app, manifest: release.engine, installed: bundledEngine) { manifest in
                 let file = work.appendingPathComponent("engine.zip")
                 let size = ByteCountFormatter.string(fromByteCount: manifest.size, countStyle: .file)
-                try Self.download(manifest.url, to: file) { progress("Lade die Engine (\(size)) …", $0) }
+                try Self.download(manifest.url, to: file, expectedSize: manifest.size) { progress("Lade die Engine (\(size)) …", $0) }
                 progress("Prüfe die Engine …", nil)
                 try Self.verify(file, against: manifest)
                 progress("Entpacke die Engine …", nil)
@@ -292,8 +309,7 @@ final class Updater {
         progress("Installiere …", nil)
         // Während des Downloads kann etwas gestartet worden sein (etwa aus Windows heraus).
         guard !Self.engineInUse() else { throw UpdateError.inUse }
-        // Die App kommt ohne Engine signiert; mit Engine neu versiegeln (ad hoc, wie build-app.sh).
-        try? Self.run("/usr/bin/codesign", ["--force", "--deep", "--sign", "-", app.path])
+        Self.reseal(app)
         try? Self.run("/usr/bin/xattr", ["-dr", "com.apple.quarantine", app.path])
         _ = try fm.replaceItemAt(target, withItemAt: app)
         // Skripte im Projektordner still mitziehen; für das Update selbst spielt das keine Rolle.
@@ -369,7 +385,10 @@ final class Updater {
     }
 
     /// Lädt `url` nach `destination` und meldet den Anteil (0…1).
-    static func download(_ url: URL, to destination: URL, progress: @escaping (Double) -> Void) throws {
+    static func download(_ url: URL, to destination: URL, expectedSize: Int64? = nil,
+                         progress: @escaping (Double) -> Void) throws {
+        if let expectedSize,
+           try ParallelDownload.attempt(url, to: destination, size: expectedSize, progress: progress) { return }
         let failure = Box<Error>()
         let done = DispatchSemaphore(value: 0)
         let task = URLSession.shared.downloadTask(with: url) { tmp, response, error in
@@ -426,6 +445,38 @@ final class Updater {
         return String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    /// Versiegelt das neue Bundle nur, wenn das Einsetzen der Engine die Signatur gebrochen hat,
+    /// und dann mit demselben Zertifikat, falls es hier im Schlüsselbund liegt. macOS merkt sich
+    /// Freigaben (Ordner, Mikrofon, Kamera …) anhand der Signatur; ad-hoc hieße: alles neu fragen.
+    static func reseal(_ app: URL) {
+        if (try? run("/usr/bin/codesign", ["--verify", "--deep", "--strict", app.path])) != nil { return }
+        let authority = signingAuthority(of: app) ?? signingAuthority(of: Bundle.main.bundleURL)
+        if let authority, (try? output("/usr/bin/security", ["find-identity", "-v", "-p", "codesigning"]))?
+            .contains("\"\(authority)\"") == true,
+           (try? run("/usr/bin/codesign", ["--force", "--deep", "--sign", authority, app.path])) != nil { return }
+        try? run("/usr/bin/codesign", ["--force", "--deep", "--sign", "-", app.path])
+    }
+
+    /// Name des Zertifikats, mit dem ein Bundle signiert ist; nil bei ad-hoc.
+    static func signingAuthority(of app: URL) -> String? {
+        guard let info = try? output("/usr/bin/codesign", ["-dvv", app.path], stderr: true) else { return nil }
+        return info.split(separator: "\n").first { $0.hasPrefix("Authority=") }.map { String($0.dropFirst(10)) }
+    }
+
+    static func output(_ tool: String, _ args: [String], stderr: Bool = false) throws -> String {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: tool)
+        p.arguments = args
+        let pipe = Pipe()
+        if stderr { p.standardError = pipe; p.standardOutput = FileHandle.nullDevice }
+        else { p.standardOutput = pipe; p.standardError = FileHandle.nullDevice }
+        try p.run()
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        p.waitUntilExit()
+        guard p.terminationStatus == 0 else { throw UpdateError.tool((tool as NSString).lastPathComponent, p.terminationStatus) }
+        return String(decoding: data, as: UTF8.self)
+    }
+
     static func run(_ tool: String, _ args: [String]) throws {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: tool)
@@ -452,17 +503,6 @@ final class Updater {
             if l != r { return l > r }
         }
         return false
-    }
-
-    private struct APIRelease: Decodable {
-        let tagName: String
-        let body: String?
-        let assets: [Asset]
-
-        struct Asset: Decodable {
-            let name: String
-            let browserDownloadUrl: URL
-        }
     }
 
     /// Ergebnis-Fach für Completion-Handler, auf die per Semaphore gewartet wird.

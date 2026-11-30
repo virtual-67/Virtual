@@ -14,7 +14,7 @@ BUILD_NUMBER="$(git -C "$ROOT" rev-list --count HEAD 2>/dev/null || echo 1)"
 
 echo "==> Kompiliere (release)…"
 ( cd "$APPDIR" && swift build -c release )
-BIN="$APPDIR/.build/release/WinMacVirtual"
+BIN="$APPDIR/.build/release/Virtual"
 [ -x "$BIN" ] || { echo "Build fehlgeschlagen: $BIN fehlt"; exit 1; }
 
 echo "==> Baue App-Bundle…"
@@ -37,7 +37,7 @@ cat > "$CONTENTS/Info.plist" <<PLIST
 <dict>
     <key>CFBundleName</key><string>$NAME</string>
     <key>CFBundleDisplayName</key><string>$NAME</string>
-    <key>CFBundleIdentifier</key><string>com.oezdek.winmacvirtual</string>
+    <key>CFBundleIdentifier</key><string>com.oezdek.virtual</string>
     <key>CFBundleDevelopmentRegion</key><string>de</string>
     <key>CFBundleLocalizations</key><array><string>de</string></array>
     <key>CFBundleExecutable</key><string>Virtual</string>
@@ -110,12 +110,16 @@ if [ "${WINMAC_BUNDLE_ENGINE:-0}" = 1 ]; then
     "$ROOT/scripts/package-engine.sh" "$CONTENTS/Resources/Engine"
 fi
 
-# Ad-hoc-Signatur, damit macOS die App ohne Gatekeeper-Murren lokal startet.
+# Festes Zertifikat statt ad-hoc, damit macOS Freigaben über Neubauten und Updates behält.
+SIGN_IDENTITY="$("$ROOT/scripts/sign-identity.sh")"
 # Finder display metadata is not code and is rejected by codesign. Keep security
 # attributes (including quarantine) intact; remove only the two disallowed forks.
 xattr -dr com.apple.FinderInfo "$BUNDLE" >/dev/null 2>&1 || true
 xattr -dr com.apple.ResourceFork "$BUNDLE" >/dev/null 2>&1 || true
-if ! codesign --force --deep --sign - "$BUNDLE" >/dev/null 2>&1; then
+if [ "$SIGN_IDENTITY" = "-" ]; then
+    echo "   Kein Signier-Zertifikat gefunden: ad-hoc (macOS fragt Freigaben nach jedem Neubau neu ab)"
+fi
+if ! codesign --force --deep --sign "$SIGN_IDENTITY" "$BUNDLE" >/dev/null 2>&1; then
     if [ "${WINMAC_BUNDLE_ENGINE:-0}" = 1 ]; then echo "Release-Signierung fehlgeschlagen." >&2; exit 1; fi
     echo "   (Signatur übersprungen)"
 fi

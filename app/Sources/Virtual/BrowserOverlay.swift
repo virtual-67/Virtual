@@ -1,0 +1,633 @@
+import AppKit
+import Carbon
+import WebKit
+import CoreGraphics
+
+/// Browser als Overlay: eine frei wählbare Tastenkombination blendet ein Browserfenster ein,
+/// das über allen Fenstern liegt – auch über Vollbild-Spielen, auf jedem Schreibtisch und
+/// wenn Virtual nur im Hintergrund läuft. Ein Klick ins Spiel lässt es nicht nach hinten fallen.
+/// Die Verfügbarkeit hängt nicht von Prozessnamen oder dem aktiven Windows-Desktop ab.
+final class BrowserOverlay: NSObject {
+    static let shared = BrowserOverlay()
+    static let hotkeyID: UInt32 = 2
+
+    private var hotkey: EventHotKeyRef?
+    private var handler: EventHandlerRef?
+    private var panel: OverlayPanel?
+
+    private override init() {
+        super.init()
+        var type = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
+        InstallEventHandler(GetApplicationEventTarget(), { _, event, context in
+            guard let event, let context else { return OSStatus(eventNotHandledErr) }
+            var id = EventHotKeyID()
+            GetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID),
+                              nil, MemoryLayout<EventHotKeyID>.size, nil, &id)
+            guard id.signature == OverlayController.hotkeySignature, id.id == BrowserOverlay.hotkeyID else {
+                return OSStatus(eventNotHandledErr)
+            }
+            let overlay = Unmanaged<BrowserOverlay>.fromOpaque(context).takeUnretainedValue()
+            DispatchQueue.main.async { overlay.toggle() }
+            return noErr
+        }, 1, &type, Unmanaged.passUnretained(self).toOpaque(), &handler)
+    }
+
+    /// Beim Start und nach Änderungen in den Einstellungen.
+    func update() {
+        guard !ShortcutRecorder.isCapturing else { return }
+        if Settings.shared.browserOverlayEnabled {
+            do { try configure(Settings.shared.browserOverlayShortcut) }
+            catch { NSLog("Virtual: Browser-Tastenkombination nicht registriert: %@", error.localizedDescription) }
+        } else {
+            if let hotkey { UnregisterEventHotKey(hotkey) }
+            hotkey = nil
+            registered = nil
+            hide()
+        }
+    }
+
+    private var registered: (UInt32, UInt32)?
+
+    func unregisterShortcut() {
+        if let hotkey { UnregisterEventHotKey(hotkey) }
+        hotkey = nil
+        registered = nil
+    }
+
+    /// Prüft eine neue Kombination und ersetzt die aktive erst, wenn sie frei ist.
+    func configure(_ shortcut: OverlayController.Shortcut) throws {
+        if let registered, hotkey != nil, registered.0 == shortcut.key && registered.1 == shortcut.modifiers { return }
+        var candidate: EventHotKeyRef?
+        let id = EventHotKeyID(signature: OverlayController.hotkeySignature, id: Self.hotkeyID)
+        let status = RegisterEventHotKey(shortcut.key, shortcut.modifiers, id, GetApplicationEventTarget(), 0, &candidate)
+        guard status == noErr else { throw OverlayController.OverlayError.shortcut(status) }
+        if let hotkey { UnregisterEventHotKey(hotkey) }
+        hotkey = candidate
+        registered = (shortcut.key, shortcut.modifiers)
+    }
+
+    func toggle() {
+        if let panel, panel.isVisible { hide() } else { show() }
+    }
+
+    func show() {
+        let panel = self.panel ?? OverlayPanel()
+        self.panel = panel
+        panel.orderFrontRegardless()
+        panel.makeKey()
+        panel.focusAddressIfEmpty()
+        panel.watchDrags(true)
+    }
+
+    func hide() {
+        panel?.watchDrags(false)
+        panel?.orderOut(nil)
+    }
+}
+
+/// Schwebendes Browserfenster. Nicht aktivierend: Tippen geht in den Browser, ein Klick ins
+/// Spiel gibt die Tastatur dorthin zurück, das Fenster bleibt trotzdem oben.
+final class OverlayPanel: NSPanel, WKNavigationDelegate, WKUIDelegate, NSTextFieldDelegate {
+    /// Captured Wine windows can reach shielding + 2. Stay above them without
+    /// requesting a level outside the window server's supported range.
+    static var presentationLevel: NSWindow.Level {
+        NSWindow.Level(rawValue: min(Int(CGShieldingWindowLevel()) + 3,
+                                     Int(CGWindowLevelForKey(.maximumWindow))))
+    }
+    /// macOS liefert Drag & Drop nur an Fenster bis zur Ebene des Zieh-Bilds (500).
+    /// Darüber kommt kein einziges Drag-Ereignis an, auch nicht für Ziehen innerhalb der Seite.
+    static var dropLevel: NSWindow.Level {
+        NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.draggingWindow)))
+    }
+    private let web: WKWebView
+    private var dragMonitors: [Any] = []
+    private var dragWatchTimer: Timer?
+    private var externalDragTimer: Timer?
+    private var highLevelDragBridgeEnabled = false
+    private var lastDragPasteboardCount = NSPasteboard(name: .drag).changeCount
+    private var activeExternalDragPreview: BrowserDragPayload?
+    private var activeExternalDragInsideWeb = false
+    private var lastExternalDragPoint: CGPoint?
+    private var lastExternalDragMoveAt: TimeInterval = 0
+    private let address = NSTextField()
+    private let opacity = NSSlider(value: 1, minValue: 0.2, maxValue: 1, target: nil, action: nil)
+    private let back = NSButton()
+    private let forward = NSButton()
+
+    private enum Key {
+        static let url = "browserOverlayURL"
+        static let alpha = "browserOverlayAlpha"
+    }
+
+    init() {
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .default()
+        config.userContentController.addUserScript(BrowserDragBridge.makeUserScript())
+        web = WKWebView(frame: .zero, configuration: config)
+        super.init(contentRect: NSRect(x: 0, y: 0, width: 900, height: 620),
+                   styleMask: [.titled, .closable, .resizable, .nonactivatingPanel, .fullSizeContentView],
+                   backing: .buffered, defer: false)
+        title = "Browser"
+        titleVisibility = .hidden
+        titlebarAppearsTransparent = true
+        isFloatingPanel = true
+        level = Self.presentationLevel
+        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+        hidesOnDeactivate = false
+        canHide = false
+        becomesKeyOnlyIfNeeded = false
+        isReleasedWhenClosed = false
+        isMovableByWindowBackground = false
+        minSize = NSSize(width: 360, height: 240)
+        setFrameAutosaveName("VirtualBrowserOverlay")
+        if frame.origin == .zero { center() }
+
+        let alpha = UserDefaults.standard.object(forKey: Key.alpha) as? Double ?? 1
+        opacity.doubleValue = alpha
+        alphaValue = CGFloat(alpha)
+        build()
+        web.navigationDelegate = self
+        web.uiDelegate = self
+        let start = UserDefaults.standard.string(forKey: Key.url).flatMap(URL.init(string:))
+        if let start { web.load(URLRequest(url: start)) }
+    }
+
+    deinit {
+        dragMonitors.forEach(NSEvent.removeMonitor)
+        dragWatchTimer?.invalidate()
+        externalDragTimer?.invalidate()
+    }
+
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { false }
+
+    /// Schließen blendet nur aus; Seite und Anmeldungen bleiben erhalten.
+    override func close() { BrowserOverlay.shared.hide() }
+
+    // MARK: Drag & Drop
+    // Ohne fremdes Fenster über Ebene 500 sinkt das Overlay beim Ziehen kurz auf die Drop-Ebene (500),
+    // damit macOS CoreDrag normal liefert. Im Kiosk-/Vollbildmodus (fremdes Fenster > 500 überdeckt
+    // das Overlay) bleibt das Overlay ganz oben – sonst würde es verschwinden – und die JS-Brücke
+    // übernimmt sowohl HTML5-Drag-&-Drop in der Seite als auch externe Drops aus NSPasteboard(.drag).
+
+    func watchDrags(_ on: Bool) {
+        dragMonitors.forEach(NSEvent.removeMonitor)
+        dragMonitors = []
+        dragWatchTimer?.invalidate()
+        dragWatchTimer = nil
+        stopExternalDragTracking(sendLeave: true)
+        if !on {
+            setHighLevelDragBridge(false)
+            restoreLevel(force: true)
+            return
+        }
+
+        lastDragPasteboardCount = NSPasteboard(name: .drag).changeCount
+        syncDragBridgeMode()
+
+        let pressedLocal: (NSEvent) -> NSEvent? = { [weak self] event in
+            self?.handleMouseDownOrDrag()
+            return event
+        }
+        let dragged: (NSEvent) -> Void = { [weak self] _ in self?.handleMouseDownOrDrag() }
+        // Erst kurz nach dem Loslassen zurück nach oben, sonst geht der Drop selbst manchmal verloren.
+        let released: (NSEvent) -> Void = { [weak self] _ in self?.handleMouseReleased() }
+        let up: NSEvent.EventTypeMask = [.leftMouseUp, .mouseMoved]
+        [NSEvent.addGlobalMonitorForEvents(matching: .leftMouseDragged, handler: dragged),
+         NSEvent.addGlobalMonitorForEvents(matching: up, handler: released),
+         NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown, handler: pressedLocal),
+         NSEvent.addLocalMonitorForEvents(matching: .leftMouseDragged) { [weak self] event in
+             self?.handleMouseDownOrDrag()
+             return event
+         },
+         NSEvent.addLocalMonitorForEvents(matching: up) { released($0); return $0 }]
+            .compactMap { $0 }.forEach { dragMonitors.append($0) }
+
+        // Leichter Hintergrund-Check nur solange das Overlay sichtbar ist: erkennt Kiosk-Wechsel
+        // sowie externe CoreDrag-Sitzungen, selbst wenn globale Maus-Events verschluckt werden.
+        let timer = Timer(timeInterval: 0.15, repeats: true) { [weak self] _ in
+            self?.pollDragState()
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        dragWatchTimer = timer
+    }
+
+    private func handleMouseDownOrDrag() {
+        let blocked = Self.foreignWindowAboveDropLevel(overlapping: frame)
+        setHighLevelDragBridge(blocked)
+        if !blocked {
+            lowerForDrag()
+            return
+        }
+        restoreLevel(force: true)
+        checkExternalHighLevelDrag()
+    }
+
+    private func handleMouseReleased() {
+        guard NSEvent.pressedMouseButtons & 1 == 0 else { return }
+        if activeExternalDragPreview != nil {
+            finishExternalDrag()
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+            self?.restoreLevel(force: false)
+        }
+    }
+
+    private func pollDragState() {
+        syncDragBridgeMode()
+        let leftPressed = NSEvent.pressedMouseButtons & 1 != 0
+        let pb = NSPasteboard(name: .drag)
+        let currentCount = pb.changeCount
+
+        if !leftPressed {
+            if activeExternalDragPreview != nil {
+                finishExternalDrag()
+            } else {
+                lastDragPasteboardCount = currentCount
+            }
+            if level != Self.presentationLevel {
+                restoreLevel(force: false)
+            }
+            return
+        }
+
+        if currentCount != lastDragPasteboardCount {
+            if highLevelDragBridgeEnabled || level > Self.dropLevel {
+                startExternalDragTrackingIfNeeded(pasteboard: pb)
+            } else {
+                lowerForDrag()
+            }
+        }
+    }
+
+    private func syncDragBridgeMode() {
+        let blocked = Self.foreignWindowAboveDropLevel(overlapping: frame)
+        setHighLevelDragBridge(blocked)
+        if blocked && level != Self.presentationLevel {
+            restoreLevel(force: true)
+        }
+    }
+
+    func setHighLevelDragBridge(_ enabled: Bool) {
+        guard highLevelDragBridgeEnabled != enabled else { return }
+        highLevelDragBridgeEnabled = enabled
+        pushDragBridgeState()
+    }
+
+    private func pushDragBridgeState() {
+        let flag = highLevelDragBridgeEnabled ? "true" : "false"
+        web.evaluateJavaScript("window.__virtualDragBridge && window.__virtualDragBridge.setEnabled(\(flag));",
+                               completionHandler: nil)
+    }
+
+    private func checkExternalHighLevelDrag() {
+        guard NSEvent.pressedMouseButtons & 1 != 0, level > Self.dropLevel else { return }
+        let pb = NSPasteboard(name: .drag)
+        guard pb.changeCount != lastDragPasteboardCount else { return }
+        startExternalDragTrackingIfNeeded(pasteboard: pb)
+    }
+
+    private func startExternalDragTrackingIfNeeded(pasteboard: NSPasteboard) {
+        guard activeExternalDragPreview == nil else { return }
+        let preview = BrowserDragPayload.preview(from: pasteboard)
+        guard !preview.isEmpty else {
+            lastDragPasteboardCount = pasteboard.changeCount
+            return
+        }
+        activeExternalDragPreview = preview
+        activeExternalDragInsideWeb = false
+        lastExternalDragPoint = nil
+        lastExternalDragMoveAt = 0
+
+        let timer = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
+            self?.tickExternalDrag()
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        externalDragTimer = timer
+        tickExternalDrag()
+    }
+
+    private func tickExternalDrag() {
+        guard let preview = activeExternalDragPreview else {
+            stopExternalDragTracking(sendLeave: false)
+            return
+        }
+        guard NSEvent.pressedMouseButtons & 1 != 0 else {
+            finishExternalDrag()
+            return
+        }
+        if let cssPoint = webCSSPoint(forScreenPoint: NSEvent.mouseLocation) {
+            let now = ProcessInfo.processInfo.systemUptime
+            let moved: Bool
+            if let last = lastExternalDragPoint {
+                moved = hypot(cssPoint.x - last.x, cssPoint.y - last.y) >= 0.5
+            } else {
+                moved = true
+            }
+            if !activeExternalDragInsideWeb || moved || (now - lastExternalDragMoveAt) >= 0.1 {
+                activeExternalDragInsideWeb = true
+                lastExternalDragPoint = cssPoint
+                lastExternalDragMoveAt = now
+                deliverExternalDragMove(at: cssPoint, payload: preview)
+            }
+        } else if activeExternalDragInsideWeb {
+            activeExternalDragInsideWeb = false
+            lastExternalDragPoint = nil
+            deliverExternalDragLeave()
+        }
+    }
+
+    private func finishExternalDrag() {
+        let wasTracking = activeExternalDragPreview != nil
+        let dropPoint = webCSSPoint(forScreenPoint: NSEvent.mouseLocation)
+        let pb = NSPasteboard(name: .drag)
+        lastDragPasteboardCount = pb.changeCount
+        stopExternalDragTracking(sendLeave: false)
+        guard wasTracking else { return }
+
+        if let dropPoint {
+            let fullPayload = BrowserDragPayload.full(from: pb)
+            if !fullPayload.isEmpty {
+                deliverExternalDragDrop(at: dropPoint, payload: fullPayload)
+            } else {
+                deliverExternalDragLeave()
+            }
+        } else {
+            deliverExternalDragLeave()
+        }
+    }
+
+    private func stopExternalDragTracking(sendLeave: Bool) {
+        externalDragTimer?.invalidate()
+        externalDragTimer = nil
+        let wasInside = activeExternalDragInsideWeb
+        activeExternalDragPreview = nil
+        activeExternalDragInsideWeb = false
+        lastExternalDragPoint = nil
+        if sendLeave && wasInside {
+            deliverExternalDragLeave()
+        }
+    }
+
+    private func webCSSPoint(forScreenPoint screenPoint: NSPoint) -> CGPoint? {
+        guard isVisible else { return nil }
+        let windowPoint = convertPoint(fromScreen: screenPoint)
+        let webPoint = web.convert(windowPoint, from: nil)
+        guard web.bounds.contains(webPoint) else { return nil }
+        let zoom = max(web.pageZoom, 0.01)
+        let y = web.isFlipped ? webPoint.y : (web.bounds.height - webPoint.y)
+        return CGPoint(x: webPoint.x / zoom, y: y / zoom)
+    }
+
+    func deliverExternalDragMove(at cssPoint: CGPoint, payload: BrowserDragPayload) {
+        web.callAsyncJavaScript(
+            "return window.__virtualDragBridge ? window.__virtualDragBridge.externalMove(x, y, payload) : false;",
+            arguments: ["x": Double(cssPoint.x), "y": Double(cssPoint.y), "payload": payload.jsDictionary()],
+            in: nil, in: .page, completionHandler: nil
+        )
+    }
+
+    func deliverExternalDragDrop(at cssPoint: CGPoint, payload: BrowserDragPayload,
+                                 completion: ((Bool) -> Void)? = nil) {
+        web.callAsyncJavaScript(
+            "return window.__virtualDragBridge ? window.__virtualDragBridge.externalDrop(x, y, payload) : false;",
+            arguments: ["x": Double(cssPoint.x), "y": Double(cssPoint.y), "payload": payload.jsDictionary()],
+            in: nil, in: .page
+        ) { result in
+            if case .success(let value) = result {
+                completion?(value as? Bool ?? false)
+            } else {
+                completion?(false)
+            }
+        }
+    }
+
+    func deliverExternalDragLeave() {
+        web.evaluateJavaScript("window.__virtualDragBridge && window.__virtualDragBridge.externalLeave();",
+                               completionHandler: nil)
+    }
+
+    private func lowerForDrag() {
+        guard level != Self.dropLevel, !Self.foreignWindowAboveDropLevel(overlapping: frame) else { return }
+        level = Self.dropLevel
+    }
+
+    private func restoreLevel(force: Bool) {
+        guard level != Self.presentationLevel, force || NSEvent.pressedMouseButtons & 1 == 0 else { return }
+        level = Self.presentationLevel
+    }
+
+    /// Ein sichtbares Fenster eines anderen Programms über Ebene 500, das dieses Overlay überdeckt
+    /// (z. B. Kiosk-Modus oder Spiel mit belegtem Bildschirm).
+    static func foreignWindowAboveDropLevel(overlapping panelFrame: NSRect? = nil) -> Bool {
+        let own = Int(getpid())
+        let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        let panelQuartzRect = panelFrame.map(quartzRect(for:))
+        return hasForeignWindowAboveDropLevel(in: windows, ownPID: own, overlapping: panelQuartzRect)
+    }
+
+    static func quartzRect(for appKitRect: NSRect) -> CGRect {
+        let primaryHeight = CGDisplayBounds(CGMainDisplayID()).height
+        return CGRect(x: appKitRect.origin.x,
+                      y: primaryHeight - appKitRect.maxY,
+                      width: appKitRect.width,
+                      height: appKitRect.height)
+    }
+
+    static func hasForeignWindowAboveDropLevel(in windows: [[String: Any]], ownPID: Int,
+                                               overlapping panelQuartzRect: CGRect?) -> Bool {
+        windows.contains { info in
+            guard (info[kCGWindowOwnerPID as String] as? Int) != ownPID,
+                  (info[kCGWindowLayer as String] as? Int ?? 0) > dropLevel.rawValue,
+                  (info[kCGWindowOwnerName as String] as? String) != "Window Server" else { return false }
+            if let alpha = info[kCGWindowAlpha as String] as? Double, alpha <= 0 { return false }
+            guard let boundsDict = info[kCGWindowBounds as String] as? NSDictionary,
+                  let bounds = CGRect(dictionaryRepresentation: boundsDict),
+                  !bounds.isEmpty else { return false }
+            if let panelQuartzRect {
+                return bounds.intersects(panelQuartzRect)
+            }
+            return true
+        }
+    }
+
+    private func build() {
+        func iconButton(_ symbol: String, _ label: String, _ action: Selector) -> NSButton {
+            let button = NSButton(image: NSImage(systemSymbolName: symbol, accessibilityDescription: label) ?? NSImage(),
+                                  target: self, action: action)
+            button.bezelStyle = .texturedRounded
+            button.isBordered = false
+            button.toolTip = label
+            button.setAccessibilityLabel(label)
+            return button
+        }
+        back.image = NSImage(systemSymbolName: "chevron.backward", accessibilityDescription: "Zurück")
+        back.target = self; back.action = #selector(goBack); back.isBordered = false; back.toolTip = "Zurück"
+        forward.image = NSImage(systemSymbolName: "chevron.forward", accessibilityDescription: "Vor")
+        forward.target = self; forward.action = #selector(goForward); forward.isBordered = false; forward.toolTip = "Vor"
+        let reload = iconButton("arrow.clockwise", "Neu laden", #selector(reloadPage))
+
+        address.placeholderString = "Adresse oder Suchbegriff"
+        address.bezelStyle = .roundedBezel
+        address.delegate = self
+        address.target = self
+        address.action = #selector(openAddress)
+        address.lineBreakMode = .byTruncatingTail
+        address.setContentHuggingPriority(.defaultLow, for: .horizontal)
+
+        let eye = NSImageView(image: NSImage(systemSymbolName: "circle.lefthalf.filled", accessibilityDescription: "Durchsichtigkeit") ?? NSImage())
+        eye.contentTintColor = .secondaryLabelColor
+        opacity.target = self
+        opacity.action = #selector(opacityChanged)
+        opacity.toolTip = "Durchsichtigkeit"
+        opacity.setAccessibilityLabel("Durchsichtigkeit")
+        opacity.widthAnchor.constraint(equalToConstant: 110).isActive = true
+
+        let bar = NSStackView(views: [back, forward, reload, address, eye, opacity])
+        bar.orientation = .horizontal
+        bar.spacing = 8
+        bar.alignment = .centerY
+        bar.edgeInsets = NSEdgeInsets(top: 0, left: 78, bottom: 0, right: 12)
+
+        let content = NSView()
+        bar.translatesAutoresizingMaskIntoConstraints = false
+        web.translatesAutoresizingMaskIntoConstraints = false
+        content.addSubview(bar)
+        content.addSubview(web)
+        NSLayoutConstraint.activate([
+            bar.topAnchor.constraint(equalTo: content.topAnchor, constant: 4),
+            bar.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            bar.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            bar.heightAnchor.constraint(equalToConstant: 30),
+            web.topAnchor.constraint(equalTo: bar.bottomAnchor, constant: 4),
+            web.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            web.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            web.bottomAnchor.constraint(equalTo: content.bottomAnchor)
+        ])
+        contentView = content
+        updateButtons()
+    }
+
+    func focusAddressIfEmpty() {
+        if web.url == nil { makeFirstResponder(address) }
+    }
+
+    @objc private func openAddress() {
+        let text = address.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        let url: URL?
+        if text.contains("://") {
+            url = URL(string: text)
+        } else if text.contains("."), !text.contains(" ") {
+            url = URL(string: "https://" + text)
+        } else {
+            var search = URLComponents(string: "https://duckduckgo.com/")!
+            search.queryItems = [URLQueryItem(name: "q", value: text)]
+            url = search.url
+        }
+        guard let url else { NSSound.beep(); return }
+        web.load(URLRequest(url: url))
+        makeFirstResponder(web)
+    }
+
+    @objc private func goBack() { web.goBack() }
+    @objc private func goForward() { web.goForward() }
+    @objc private func reloadPage() { web.reload() }
+
+    @objc private func opacityChanged() {
+        alphaValue = CGFloat(opacity.doubleValue)
+        UserDefaults.standard.set(opacity.doubleValue, forKey: Key.alpha)
+    }
+
+    private func updateButtons() {
+        back.isEnabled = web.canGoBack
+        forward.isEnabled = web.canGoForward
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        if let url = webView.url {
+            address.stringValue = url.absoluteString
+            UserDefaults.standard.set(url.absoluteString, forKey: Key.url)
+        }
+        updateButtons()
+        pushDragBridgeState()
+    }
+
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        if let url = webView.url { address.stringValue = url.absoluteString }
+        updateButtons()
+        pushDragBridgeState()
+    }
+
+    /// Links, die ein neues Fenster wollen, im Overlay selbst öffnen.
+    func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
+                 decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        if navigationAction.targetFrame == nil {
+            webView.load(navigationAction.request)
+            decisionHandler(.cancel)
+            return
+        }
+        decisionHandler(.allow)
+    }
+
+    // MARK: Fenster und Dialoge der Seite
+    // Alles als Sheet am Overlay: ein eigenes Fenster läge unter dem Overlay und über Spielen unsichtbar.
+
+    /// window.open (z. B. „Mit Google anmelden“) im Overlay selbst öffnen.
+    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
+                 for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+        if navigationAction.targetFrame == nil { webView.load(navigationAction.request) }
+        return nil
+    }
+
+    /// Datei-Upload (<input type="file">).
+    func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
+                 initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping ([URL]?) -> Void) {
+        let open = NSOpenPanel()
+        open.allowsMultipleSelection = parameters.allowsMultipleSelection
+        open.canChooseDirectories = parameters.allowsDirectories
+        open.canChooseFiles = true
+        open.beginSheetModal(for: self) { completionHandler($0 == .OK ? open.urls : nil) }
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String,
+                 initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping () -> Void) {
+        let alert = NSAlert()
+        alert.messageText = message
+        alert.beginSheetModal(for: self) { _ in completionHandler() }
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String,
+                 initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (Bool) -> Void) {
+        let alert = NSAlert()
+        alert.messageText = message
+        alert.addButton(withTitle: "OK")
+        alert.addButton(withTitle: "Abbrechen")
+        alert.beginSheetModal(for: self) { completionHandler($0 == .alertFirstButtonReturn) }
+    }
+
+    /// Esc im Adressfeld springt zurück zur Seite; ⌘L ins Adressfeld; ⌘W blendet aus.
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        if flags == .command, let key = event.charactersIgnoringModifiers?.lowercased() {
+            switch key {
+            case "l": makeFirstResponder(address); address.selectText(nil); return true
+            case "w": BrowserOverlay.shared.hide(); return true
+            case "r": web.reload(); return true
+            case "[": web.goBack(); return true
+            case "]": web.goForward(); return true
+            default: break
+            }
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+        if selector == #selector(NSResponder.cancelOperation(_:)) {
+            address.stringValue = web.url?.absoluteString ?? ""
+            makeFirstResponder(web)
+            return true
+        }
+        return false
+    }
+}

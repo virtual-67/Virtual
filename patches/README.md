@@ -41,7 +41,7 @@ cannot silently ship without a required compatibility fix.
 | `0032` (in `crossover/`) | Shared shader reflection derives minimum feature level from SM4/4.1/5.0/5.1 and level-9 translated bytecode, returns encoded SFI0 requirement bits, validates input lengths and rejects null output pointers. Independent HLSL fixtures match reference results; no application identification or GPU capability spoofing. |
 | `0033` (in `crossover/`) | Resolves nested passthrough effect images through the existing GPU bitmap renderer, computes local/world bounds, prepares changed effects, safely detaches NULL inputs and reports graph/callback errors. Pixel readback covers clipping, offsets, DPI, 40-level chains, reentry, resource domains and balanced destruction. Shader/color-filter processing remains unimplemented. |
 | `0034` (in `crossover/`) | Keeps ordinary/topmost/borderless windows in AppKit's normal plane and removes the unconditional above-Dock floor. Explicit kiosk overlays and real captured-display planes remain available. Overlay false values are parsed correctly; the exact native policy is tested against AppKit constants. |
-| `0037` (in `crossover/`) | Chromium switches from the folder markers (`libcef.dll`, `chrome_elf.dll`, `icudtl.dat` + `resources.pak`) only for programs that use Chromium themselves: libcef/chrome_elf import (also delay-loaded), .NET image (CefSharp, Safe Exam Browser) or Node/Electron export. Helpers next to a bundled CEF keep their command line; BeamNG's CrashRpt `CrashSender.exe` rejected the extra switches and the game hung at startup. Browser executable names and Electron fuse detection unchanged. |
+| `0037` (in `crossover/`) | Chromium switches from the folder markers (`libcef.dll`, `chrome_elf.dll`, `icudtl.dat` + `resources.pak`) only for programs that use Chromium themselves: libcef/chrome_elf import (also delay-loaded), .NET image (CefSharp) or Node/Electron export. Helpers next to a bundled CEF keep their command line; BeamNG's CrashRpt `CrashSender.exe` rejected the extra switches and the game hung at startup. Browser executable names and Electron fuse detection unchanged. |
 | `0038` (in `crossover/`) | `WINEDLLPATH_PREPEND`: builtin directories searched before Wine's own (as in CrossOver/Sikarugir). `setup-graphics.sh --d3dmetal` uses it to load a user-imported D3DMetal from `~/Library/Application Support/Virtual/D3DMetal/<version>/wine` without replacing engine files. |
 | `0039` (in `crossover/`) | `virtual_unwind` initializes `module`, `RtlVirtualUnwind2` accepts a NULL handler-data pointer: faults in host (Mach-O) code no longer call a libunwind personality routine as SEH handler. Needed for D3DMetal. |
 | `0040` (in `crossover/`) | `GetCursorPos` reads the position through Quartz (`CGEventCreate(NULL)`) on the calling thread instead of a round trip to the Cocoa main thread, which games hit every frame once the mouse rests 100 ms. 10.8–12.1 µs → 0.46–0.96 µs per call (`winrt/tests/win32_call_cost.c`). |
@@ -98,7 +98,7 @@ desktop after a temporary desktop's last process exits. Window owners receive
 an internal notification and read the current server state. Windows on inactive
 desktops remain hidden. `scripts/test-desktop-lifecycle.py` checks real native
 window visibility in an isolated prefix for normal exit, abrupt exit and explicit
-desktop restoration; it does not run exam software or change user rooms.
+desktop restoration; it does not change user rooms.
 
 ## Renaming: what actually happens (honestly)
 

@@ -222,7 +222,7 @@ final class Handoff {
         runTool(args.first?.isEmpty == false ? args : ["start", "/unix", url.path], in: room, title: url.lastPathComponent)
     }
 
-    static let didSelectProgram = Notification.Name("WinMacVirtual.handoff.didSelectProgram")
+    static let didSelectProgram = Notification.Name("Virtual.handoff.didSelectProgram")
 
     private func runTool(_ args: [String], in room: Room, title: String) {
         do {

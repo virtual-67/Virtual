@@ -218,7 +218,7 @@ index ffb7c6af..370c448f 100644
 +    virtual_input_desktop = [name copy];
 +}
 +
-+/* A program switched to a desktop of its own (kiosk and exam software does that). */
++/* A program switched to a desktop of its own (kiosk software does that). */
 +static BOOL virtual_kiosk_desktop_active(void)
 +{
 +    return virtual_input_desktop && [virtual_input_desktop caseInsensitiveCompare:@"Default"] != NSOrderedSame;

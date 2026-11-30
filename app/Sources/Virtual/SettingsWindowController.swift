@@ -93,10 +93,25 @@ final class SettingsWindowController: NSWindowController {
     }
 
     @objc private func saveAndClose() {
+        if overlayBox.state == .on, browserBox.state == .on,
+           shortcutRecorder.shortcut.key == browserRecorder.shortcut.key,
+           shortcutRecorder.shortcut.modifiers == browserRecorder.shortcut.modifiers {
+            let alert = NSAlert()
+            alert.messageText = "Tastenkombination doppelt belegt"
+            alert.informativeText = "Browser-Overlay und Kiosk-Verkleinerung brauchen unterschiedliche Tastenkombinationen."
+            alert.runModal()
+            return
+        }
+        OverlayController.shared.unregisterShortcut()
+        BrowserOverlay.shared.unregisterShortcut()
         do {
             if overlayBox.state == .on { try OverlayController.shared.configure(shortcutRecorder.shortcut) }
             if browserBox.state == .on { try BrowserOverlay.shared.configure(browserRecorder.shortcut) }
         } catch {
+            OverlayController.shared.unregisterShortcut()
+            BrowserOverlay.shared.unregisterShortcut()
+            OverlayController.shared.update()
+            BrowserOverlay.shared.update()
             NSAlert(error: error).runModal()
             return
         }

@@ -237,7 +237,7 @@ fi
 rm -f "$cursor_query"
 
 # WinForms (InputLanguage.LayoutName) öffnet "Keyboard Layouts\<Sprache>" ohne Prüfung:
-# fehlt der Schlüssel, stürzt jeder .NET-Framework-Client beim Start ab (z. B. SEB 3.10).
+# fehlt der Schlüssel, stürzt jeder .NET-Framework-Client beim Start ab.
 # Welche Sprache gefragt wird, hängt von Mac-Layout und Region ab – deshalb alle
 # Standard-Layouts. Vorhandene Namen bleiben. Ein Export und ein Import statt zweier
 # Wine-Aufrufe pro Layout; Dateien statt Pipes (Wine-Dienste halten Pipes offen).

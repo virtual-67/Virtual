@@ -7,7 +7,7 @@ import AppKit
 /// Dazu gehört eine eigene Spiele-Engine (Klon der Engine mit passender ntdll.so), siehe
 /// `GamesEngine`.
 enum D3DMetal {
-    static let didChange = Notification.Name("WinMacVirtual.d3dmetal.didChange")
+    static let didChange = Notification.Name("Virtual.d3dmetal.didChange")
     /// Apples Download-Seite (Anmeldung mit Apple-ID); dort „Game Porting Toolkit“ laden.
     static let downloadPage = URL(string: "https://developer.apple.com/download/all/?q=Game%20Porting%20Toolkit")!
 
