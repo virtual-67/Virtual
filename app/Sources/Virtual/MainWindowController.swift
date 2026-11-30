@@ -62,6 +62,8 @@ final class MainWindowController: NSWindowController, NSOutlineViewDataSource, N
         self.init(window: window)
         window.delegate = self
         build()
+        // Für Prüf-Screenshots: VIRTUAL_SIDEBAR=hidden startet mit eingeklappter Seitenleiste.
+        if ProcessInfo.processInfo.environment["VIRTUAL_SIDEBAR"] == "hidden" { split.splitViewItems.first?.isCollapsed = true }
         observe()
         selectRoom(RoomStore.shared.defaultRoom)
         if !window.setFrameUsingName("Virtual.main") {
