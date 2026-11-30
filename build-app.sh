@@ -34,6 +34,24 @@ fi
 if [ -f "$ROOT/app/Resources/AppIcon.icns" ]; then
     cp "$ROOT/app/Resources/AppIcon.icns" "$CONTENTS/Resources/AppIcon.icns"
     ICON_KEY="<key>CFBundleIconFile</key><string>AppIcon</string>"
+    # Liquid-Glass-Icon ab macOS 26 aus der Icon-Composer-Datei (braucht actool aus Xcode).
+    # Ältere Systeme nehmen weiter AppIcon.icns (aus derselben Datei exportiert).
+    ACTOOL_DEV="${DEVELOPER_DIR:-}"
+    [ -z "$ACTOOL_DEV" ] && [ -d /Applications/Xcode.app/Contents/Developer ] && ACTOOL_DEV=/Applications/Xcode.app/Contents/Developer
+    if [ -d "$ROOT/app/Resources/AppIcon.icon" ] && DEVELOPER_DIR="$ACTOOL_DEV" xcrun --find actool >/dev/null 2>&1; then
+        ASSETS_TMP="$(mktemp -d)"
+        # absolute Pfade: actool arbeitet über einen Hintergrunddienst mit eigenem Arbeitsordner
+        if DEVELOPER_DIR="$ACTOOL_DEV" xcrun actool "$ROOT/app/Resources/AppIcon.icon" --compile "$ASSETS_TMP" \
+               --platform macosx --minimum-deployment-target 13.0 --app-icon AppIcon \
+               --output-partial-info-plist "$ASSETS_TMP/partial.plist" >/dev/null 2>&1 \
+           && [ -f "$ASSETS_TMP/Assets.car" ]; then
+            cp "$ASSETS_TMP/Assets.car" "$CONTENTS/Resources/Assets.car"
+            ICON_KEY="$ICON_KEY<key>CFBundleIconName</key><string>AppIcon</string>"
+        else
+            echo "Hinweis: actool fehlgeschlagen, nur AppIcon.icns (ohne Liquid Glass)." >&2
+        fi
+        rm -rf "$ASSETS_TMP"
+    fi
 else
     ICON_KEY=""
 fi
