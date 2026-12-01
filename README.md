@@ -4,6 +4,8 @@ A renamed Wine distribution for macOS (Apple Silicon) called **Virtual**, plus a
 native **launcher app** written in Swift/AppKit. Start Windows programs with a
 click, a double-click in Finder, or drag and drop.
 
+**Website:** [virtual.oezdek.com](https://virtual.oezdek.com/en/) ([Deutsch](https://virtual.oezdek.com/)) · **Created by:** [Daniel Özdek](https://oezdek.com/) ([@nyra-grz](https://github.com/nyra-grz))
+
 The app's interface is currently in German; menu items are quoted below with an
 English translation.
 
