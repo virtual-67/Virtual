@@ -103,17 +103,27 @@ final class OverlayPanel: NSPanel, WKNavigationDelegate, WKUIDelegate, NSTextFie
         NSWindow.Level(rawValue: min(Int(CGShieldingWindowLevel()) + 3,
                                      Int(CGWindowLevelForKey(.maximumWindow))))
     }
-    /// macOS liefert Drag & Drop nur an Fenster bis zur Ebene des Zieh-Bilds (500).
-    /// Darüber kommt kein einziges Drag-Ereignis an, auch nicht für Ziehen innerhalb der Seite.
+    /// macOS CoreDrag platziert das Zieh-Bild auf Ebene `kCGDraggingWindowLevel` (500)
+    /// und liefert native Drops nur an Fenster strikt darunter (499).
+    /// 499 liegt trotzdem noch über allen normalen Fenstern, Vollbild-Apps, Dock, Menüleiste und Menüs.
     static var dropLevel: NSWindow.Level {
-        NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.draggingWindow)))
+        NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.draggingWindow)) - 1)
+    }
+    /// Ebene des macOS-Zieh-Bilds selbst (500). Erst fremde Fenster strikt darüber (z. B. Kiosk/SEB/
+    /// geschirmte Vollbild-Spiele) erzwingen `presentationLevel` + JS-Brücke.
+    static var dragImageLevelRawValue: Int {
+        Int(CGWindowLevelForKey(.draggingWindow))
     }
     private let web: WKWebView
     private var dragMonitors: [Any] = []
+    private var workspaceObservers: [NSObjectProtocol] = []
+    private var windowObservers: [NSObjectProtocol] = []
     private var dragWatchTimer: Timer?
+    private var dragPollTickCount = 0
     private var externalDragTimer: Timer?
     private var highLevelDragBridgeEnabled = false
     private var lastDragPasteboardCount = NSPasteboard(name: .drag).changeCount
+    private var activeExternalDragSnapshot: BrowserDragPayload.Snapshot?
     private var activeExternalDragPreview: BrowserDragPayload?
     private var activeExternalDragInsideWeb = false
     private var lastExternalDragPoint: CGPoint?
@@ -132,6 +142,7 @@ final class OverlayPanel: NSPanel, WKNavigationDelegate, WKUIDelegate, NSTextFie
     init() {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .default()
+        config.applicationNameForUserAgent = "Version/18.4 Safari/605.1.15"
         config.userContentController.addUserScript(BrowserDragBridge.makeUserScript())
         web = WKWebView(frame: .zero, configuration: config)
         super.init(contentRect: NSRect(x: 0, y: 0, width: 900, height: 620),
@@ -164,6 +175,8 @@ final class OverlayPanel: NSPanel, WKNavigationDelegate, WKUIDelegate, NSTextFie
 
     deinit {
         dragMonitors.forEach(NSEvent.removeMonitor)
+        workspaceObservers.forEach(NSWorkspace.shared.notificationCenter.removeObserver)
+        windowObservers.forEach(NotificationCenter.default.removeObserver)
         dragWatchTimer?.invalidate()
         externalDragTimer?.invalidate()
     }
@@ -175,16 +188,23 @@ final class OverlayPanel: NSPanel, WKNavigationDelegate, WKUIDelegate, NSTextFie
     override func close() { BrowserOverlay.shared.hide() }
 
     // MARK: Drag & Drop
-    // Ohne fremdes Fenster über Ebene 500 sinkt das Overlay beim Ziehen kurz auf die Drop-Ebene (500),
-    // damit macOS CoreDrag normal liefert. Im Kiosk-/Vollbildmodus (fremdes Fenster > 500 überdeckt
-    // das Overlay) bleibt das Overlay ganz oben – sonst würde es verschwinden – und die JS-Brücke
-    // übernimmt sowohl HTML5-Drag-&-Drop in der Seite als auch externe Drops aus NSPasteboard(.drag).
+    // Ohne fremdes Fenster über Ebene 500 bleibt das Overlay im sichtbaren Zustand direkt auf Ebene 499
+    // (strikt unter dem CoreDrag-Zieh-Bild auf 500, aber weiter über allen normalen Fenstern, Vollbild-Apps,
+    // Dock und Menüleiste), damit natives macOS CoreDrag ohne Verzögerung funktioniert.
+    // Sobald ein fremdes Fenster > 500 (Kiosk/SEB/geschirmtes Vollbild-Spiel) das Overlay überdeckt,
+    // wechselt das Overlay sofort auf `presentationLevel` darüber und die JS-/Pasteboard-Brücke übernimmt
+    // sowohl HTML5-Drag-&-Drop in der Seite als auch externe Drops aus macOS.
 
     func watchDrags(_ on: Bool) {
         dragMonitors.forEach(NSEvent.removeMonitor)
         dragMonitors = []
+        workspaceObservers.forEach(NSWorkspace.shared.notificationCenter.removeObserver)
+        workspaceObservers = []
+        windowObservers.forEach(NotificationCenter.default.removeObserver)
+        windowObservers = []
         dragWatchTimer?.invalidate()
         dragWatchTimer = nil
+        dragPollTickCount = 0
         stopExternalDragTracking(sendLeave: true)
         if !on {
             setHighLevelDragBridge(false)
@@ -192,30 +212,40 @@ final class OverlayPanel: NSPanel, WKNavigationDelegate, WKUIDelegate, NSTextFie
             return
         }
 
-        lastDragPasteboardCount = NSPasteboard(name: .drag).changeCount
+        let pb = NSPasteboard(name: .drag)
+        let leftPressed = NSEvent.pressedMouseButtons & 1 != 0
+        lastDragPasteboardCount = leftPressed ? (pb.changeCount - 1) : pb.changeCount
         syncDragBridgeMode()
 
-        let pressedLocal: (NSEvent) -> NSEvent? = { [weak self] event in
-            self?.handleMouseDownOrDrag()
-            return event
-        }
-        let dragged: (NSEvent) -> Void = { [weak self] _ in self?.handleMouseDownOrDrag() }
-        // Erst kurz nach dem Loslassen zurück nach oben, sonst geht der Drop selbst manchmal verloren.
+        let pressedOrDragged: (NSEvent) -> Void = { [weak self] _ in self?.handleMouseDownOrDrag() }
         let released: (NSEvent) -> Void = { [weak self] _ in self?.handleMouseReleased() }
+        let downOrDrag: NSEvent.EventTypeMask = [.leftMouseDown, .leftMouseDragged]
         let up: NSEvent.EventTypeMask = [.leftMouseUp, .mouseMoved]
-        [NSEvent.addGlobalMonitorForEvents(matching: .leftMouseDragged, handler: dragged),
+        [NSEvent.addGlobalMonitorForEvents(matching: downOrDrag, handler: pressedOrDragged),
          NSEvent.addGlobalMonitorForEvents(matching: up, handler: released),
-         NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown, handler: pressedLocal),
-         NSEvent.addLocalMonitorForEvents(matching: .leftMouseDragged) { [weak self] event in
+         NSEvent.addLocalMonitorForEvents(matching: downOrDrag) { [weak self] event in
              self?.handleMouseDownOrDrag()
              return event
          },
          NSEvent.addLocalMonitorForEvents(matching: up) { released($0); return $0 }]
             .compactMap { $0 }.forEach { dragMonitors.append($0) }
 
-        // Leichter Hintergrund-Check nur solange das Overlay sichtbar ist: erkennt Kiosk-Wechsel
-        // sowie externe CoreDrag-Sitzungen, selbst wenn globale Maus-Events verschluckt werden.
-        let timer = Timer(timeInterval: 0.15, repeats: true) { [weak self] _ in
+        let wsCenter = NSWorkspace.shared.notificationCenter
+        for name in [NSWorkspace.didActivateApplicationNotification, NSWorkspace.activeSpaceDidChangeNotification] {
+            workspaceObservers.append(wsCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                self?.syncDragBridgeMode()
+            })
+        }
+        let nc = NotificationCenter.default
+        for name in [NSWindow.didMoveNotification, NSWindow.didResizeNotification] {
+            windowObservers.append(nc.addObserver(forName: name, object: self, queue: .main) { [weak self] _ in
+                self?.syncDragBridgeMode()
+            })
+        }
+
+        // Schneller, leichter Check (33 Hz) für Maustaste & Drag-Pasteboard; die teurere Fensterliste
+        // wird nur alle ~240 ms sowie bei App-/Space-/Fenster-Wechseln geprüft.
+        let timer = Timer(timeInterval: 0.03, repeats: true) { [weak self] _ in
             self?.pollDragState()
         }
         RunLoop.main.add(timer, forMode: .common)
@@ -223,49 +253,47 @@ final class OverlayPanel: NSPanel, WKNavigationDelegate, WKUIDelegate, NSTextFie
     }
 
     private func handleMouseDownOrDrag() {
-        let blocked = Self.foreignWindowAboveDropLevel(overlapping: frame)
-        setHighLevelDragBridge(blocked)
-        if !blocked {
-            lowerForDrag()
-            return
+        syncDragBridgeMode()
+        if highLevelDragBridgeEnabled || level > Self.dropLevel {
+            checkExternalHighLevelDrag()
         }
-        restoreLevel(force: true)
-        checkExternalHighLevelDrag()
     }
 
     private func handleMouseReleased() {
         guard NSEvent.pressedMouseButtons & 1 == 0 else { return }
-        if activeExternalDragPreview != nil {
+        if activeExternalDragSnapshot != nil {
             finishExternalDrag()
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
-            self?.restoreLevel(force: false)
+        if highLevelDragBridgeEnabled {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) { [weak self] in
+                guard let self, self.highLevelDragBridgeEnabled, NSEvent.pressedMouseButtons & 1 == 0 else { return }
+                self.web.evaluateJavaScript("window.__virtualDragBridge && window.__virtualDragBridge.onNativeMouseUp();",
+                                            completionHandler: nil)
+            }
         }
     }
 
     private func pollDragState() {
-        syncDragBridgeMode()
+        dragPollTickCount &+= 1
+        if dragPollTickCount % 8 == 0 {
+            syncDragBridgeMode()
+        }
         let leftPressed = NSEvent.pressedMouseButtons & 1 != 0
         let pb = NSPasteboard(name: .drag)
         let currentCount = pb.changeCount
 
         if !leftPressed {
-            if activeExternalDragPreview != nil {
-                finishExternalDrag()
+            if activeExternalDragSnapshot != nil {
+                finishExternalDrag(pasteboard: pb)
             } else {
                 lastDragPasteboardCount = currentCount
-            }
-            if level != Self.presentationLevel {
-                restoreLevel(force: false)
             }
             return
         }
 
-        if currentCount != lastDragPasteboardCount {
+        if activeExternalDragSnapshot == nil, currentCount != lastDragPasteboardCount {
             if highLevelDragBridgeEnabled || level > Self.dropLevel {
                 startExternalDragTrackingIfNeeded(pasteboard: pb)
-            } else {
-                lowerForDrag()
             }
         }
     }
@@ -273,8 +301,13 @@ final class OverlayPanel: NSPanel, WKNavigationDelegate, WKUIDelegate, NSTextFie
     private func syncDragBridgeMode() {
         let blocked = Self.foreignWindowAboveDropLevel(overlapping: frame)
         setHighLevelDragBridge(blocked)
-        if blocked && level != Self.presentationLevel {
-            restoreLevel(force: true)
+        if blocked {
+            if level != Self.presentationLevel {
+                level = Self.presentationLevel
+                orderFrontRegardless()
+            }
+        } else if level != Self.dropLevel {
+            level = Self.dropLevel
         }
     }
 
@@ -291,30 +324,36 @@ final class OverlayPanel: NSPanel, WKNavigationDelegate, WKUIDelegate, NSTextFie
     }
 
     private func checkExternalHighLevelDrag() {
-        guard NSEvent.pressedMouseButtons & 1 != 0, level > Self.dropLevel else { return }
+        guard NSEvent.pressedMouseButtons & 1 != 0, highLevelDragBridgeEnabled || level > Self.dropLevel else { return }
         let pb = NSPasteboard(name: .drag)
         guard pb.changeCount != lastDragPasteboardCount else { return }
         startExternalDragTrackingIfNeeded(pasteboard: pb)
     }
 
-    private func startExternalDragTrackingIfNeeded(pasteboard: NSPasteboard) {
-        guard activeExternalDragPreview == nil else { return }
-        let preview = BrowserDragPayload.preview(from: pasteboard)
-        guard !preview.isEmpty else {
-            lastDragPasteboardCount = pasteboard.changeCount
-            return
-        }
-        activeExternalDragPreview = preview
+    /// Startet das High-Level-External-Drag-Tracking und friert Dateipfade/Daten ein, sobald das Pasteboard
+    /// befüllt ist. Ist es nach `clearContents()` noch leer, bleibt `lastDragPasteboardCount` bewusst unverändert,
+    /// damit der folgende `writeObjects()`-Aufruf mit demselben `changeCount` noch erfasst wird.
+    @discardableResult
+    func startExternalDragTrackingIfNeeded(pasteboard: NSPasteboard, startTimer: Bool = true) -> Bool {
+        guard activeExternalDragSnapshot == nil else { return true }
+        let snapshot = BrowserDragPayload.snapshot(from: pasteboard)
+        guard !snapshot.isEmpty else { return false }
+        lastDragPasteboardCount = pasteboard.changeCount
+        activeExternalDragSnapshot = snapshot
+        activeExternalDragPreview = snapshot.preview
         activeExternalDragInsideWeb = false
         lastExternalDragPoint = nil
         lastExternalDragMoveAt = 0
 
-        let timer = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
-            self?.tickExternalDrag()
+        if startTimer {
+            let timer = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
+                self?.tickExternalDrag()
+            }
+            RunLoop.main.add(timer, forMode: .common)
+            externalDragTimer = timer
+            tickExternalDrag()
         }
-        RunLoop.main.add(timer, forMode: .common)
-        externalDragTimer = timer
-        tickExternalDrag()
+        return true
     }
 
     private func tickExternalDrag() {
@@ -347,23 +386,32 @@ final class OverlayPanel: NSPanel, WKNavigationDelegate, WKUIDelegate, NSTextFie
         }
     }
 
-    private func finishExternalDrag() {
-        let wasTracking = activeExternalDragPreview != nil
-        let dropPoint = webCSSPoint(forScreenPoint: NSEvent.mouseLocation)
-        let pb = NSPasteboard(name: .drag)
-        lastDragPasteboardCount = pb.changeCount
+    func finishExternalDrag(pasteboard: NSPasteboard = NSPasteboard(name: .drag),
+                            cssDropPoint: CGPoint? = nil,
+                            completion: ((Bool) -> Void)? = nil) {
+        let snapshot = activeExternalDragSnapshot
+        let dropPoint = cssDropPoint ?? webCSSPoint(forScreenPoint: NSEvent.mouseLocation)
+        lastDragPasteboardCount = pasteboard.changeCount
         stopExternalDragTracking(sendLeave: false)
-        guard wasTracking else { return }
+        guard let snapshot else {
+            completion?(false)
+            return
+        }
 
         if let dropPoint {
-            let fullPayload = BrowserDragPayload.full(from: pb)
+            var fullPayload = snapshot.full()
+            if fullPayload.isEmpty {
+                fullPayload = BrowserDragPayload.full(from: pasteboard)
+            }
             if !fullPayload.isEmpty {
-                deliverExternalDragDrop(at: dropPoint, payload: fullPayload)
+                deliverExternalDragDrop(at: dropPoint, payload: fullPayload, completion: completion)
             } else {
                 deliverExternalDragLeave()
+                completion?(false)
             }
         } else {
             deliverExternalDragLeave()
+            completion?(false)
         }
     }
 
@@ -371,6 +419,7 @@ final class OverlayPanel: NSPanel, WKNavigationDelegate, WKUIDelegate, NSTextFie
         externalDragTimer?.invalidate()
         externalDragTimer = nil
         let wasInside = activeExternalDragInsideWeb
+        activeExternalDragSnapshot = nil
         activeExternalDragPreview = nil
         activeExternalDragInsideWeb = false
         lastExternalDragPoint = nil
@@ -417,11 +466,6 @@ final class OverlayPanel: NSPanel, WKNavigationDelegate, WKUIDelegate, NSTextFie
                                completionHandler: nil)
     }
 
-    private func lowerForDrag() {
-        guard level != Self.dropLevel, !Self.foreignWindowAboveDropLevel(overlapping: frame) else { return }
-        level = Self.dropLevel
-    }
-
     private func restoreLevel(force: Bool) {
         guard level != Self.presentationLevel, force || NSEvent.pressedMouseButtons & 1 == 0 else { return }
         level = Self.presentationLevel
@@ -447,9 +491,11 @@ final class OverlayPanel: NSPanel, WKNavigationDelegate, WKUIDelegate, NSTextFie
     static func hasForeignWindowAboveDropLevel(in windows: [[String: Any]], ownPID: Int,
                                                overlapping panelQuartzRect: CGRect?) -> Bool {
         windows.contains { info in
+            let owner = info[kCGWindowOwnerName as String] as? String
             guard (info[kCGWindowOwnerPID as String] as? Int) != ownPID,
-                  (info[kCGWindowLayer as String] as? Int ?? 0) > dropLevel.rawValue,
-                  (info[kCGWindowOwnerName as String] as? String) != "Window Server" else { return false }
+                  (info[kCGWindowLayer as String] as? Int ?? 0) > dragImageLevelRawValue,
+                  owner != "Window Server",
+                  owner != "screencaptureui" else { return false }
             if let alpha = info[kCGWindowAlpha as String] as? Double, alpha <= 0 { return false }
             guard let boundsDict = info[kCGWindowBounds as String] as? NSDictionary,
                   let bounds = CGRect(dictionaryRepresentation: boundsDict),
@@ -620,6 +666,10 @@ final class OverlayPanel: NSPanel, WKNavigationDelegate, WKUIDelegate, NSTextFie
     private func updateButtons() {
         back.isEnabled = web.canGoBack
         forward.isEnabled = web.canGoForward
+    }
+
+    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        pushDragBridgeState()
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {

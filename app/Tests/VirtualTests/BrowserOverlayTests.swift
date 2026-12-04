@@ -41,11 +41,12 @@ final class BrowserOverlayDialogTests: XCTestCase {
 }
 
 final class BrowserOverlayDragTests: XCTestCase {
-    /// Über der Zieh-Ebene liefert macOS keine Drops; das Overlay muss beim Ziehen darauf sinken
-    /// und danach wieder über Spielen liegen.
-    func testDropLevelIsBelowPresentationLevelAndRestores() {
-        XCTAssertEqual(OverlayPanel.dropLevel.rawValue, Int(CGWindowLevelForKey(.draggingWindow)))
-        XCTAssertGreaterThan(OverlayPanel.presentationLevel.rawValue, OverlayPanel.dropLevel.rawValue)
+    /// Über der Zieh-Ebene (500) liefert macOS keine nativen Drops; `dropLevel` muss strikt
+    /// darunter (499) liegen und beim Ausblenden wieder auf `presentationLevel` zurückkehren.
+    func testDropLevelIsStrictlyBelowDraggingWindowAndRestores() {
+        XCTAssertEqual(OverlayPanel.dropLevel.rawValue, Int(CGWindowLevelForKey(.draggingWindow)) - 1)
+        XCTAssertLessThan(OverlayPanel.dropLevel.rawValue, OverlayPanel.dragImageLevelRawValue)
+        XCTAssertGreaterThan(OverlayPanel.presentationLevel.rawValue, OverlayPanel.dragImageLevelRawValue)
         let panel = OverlayPanel()
         defer { panel.orderOut(nil) }
         panel.watchDrags(true)
@@ -71,10 +72,12 @@ final class BrowserOverlayDragTests: XCTestCase {
         let nonBlocking = [
             win(pid: 42, layer: Int(CGShieldingWindowLevel())),
             win(pid: 99, layer: Int(CGShieldingWindowLevel()), owner: "Window Server"),
+            win(pid: 99, layer: Int(CGWindowLevelForKey(.screenSaverWindow)), owner: "screencaptureui"),
             win(pid: 99, layer: 1000, alpha: 0),
             win(pid: 99, layer: 1000, bounds: .zero),
             win(pid: 99, layer: 1000, bounds: CGRect(x: 900, y: 100, width: 400, height: 400)),
             win(pid: 99, layer: OverlayPanel.dropLevel.rawValue),
+            win(pid: 99, layer: OverlayPanel.dragImageLevelRawValue),
         ]
         XCTAssertFalse(OverlayPanel.hasForeignWindowAboveDropLevel(in: nonBlocking, ownPID: 42, overlapping: panelRect))
 
@@ -241,6 +244,204 @@ final class BrowserOverlayDragTests: XCTestCase {
         }
         wait(for: [textDone], timeout: 5)
         XCTAssertEqual(try evalJS("document.getElementById('editor').value", in: web) as? String, "Eingefügt")
+    }
+
+    /// Regressions-Test für die beiden Hauptursachen verlorener externer Drops über hohen Ebenen:
+    /// 1) `clearContents()` erhöht `changeCount` vor `writeObjects()` -> leerer Zwischenzustand darf den Drag nicht verwerfen.
+    /// 2) Finder/CoreDrag leert `NSPasteboard(.drag)` beim Loslassen -> der gespeicherte Snapshot muss den Drop trotzdem liefern,
+    ///    inkl. funktionierendem `webkitGetAsEntry().file()`.
+    func testExternalDropSurvivesPasteboardClearAndSupportsWebkitGetAsEntry() throws {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let fileURL = tempDir.appendingPathComponent("abgabe.txt")
+        try Data("Hallo aus Kiosk-Drop".utf8).write(to: fileURL)
+
+        let panel = OverlayPanel()
+        defer { panel.orderOut(nil) }
+        let web = try XCTUnwrap(panel.contentView?.subviews.compactMap { $0 as? WKWebView }.first)
+
+        let html = """
+        <!doctype html><html><body style="margin:0">
+          <div id="zone" style="position:fixed;left:10px;top:10px;width:220px;height:120px">Dropzone</div>
+          <script>
+            window.entryResult = null;
+            const zone = document.getElementById('zone');
+            zone.addEventListener('dragover', (e) => e.preventDefault());
+            zone.addEventListener('drop', (e) => {
+              e.preventDefault();
+              const item = e.dataTransfer.items[0];
+              const entry = item && item.webkitGetAsEntry ? item.webkitGetAsEntry() : null;
+              if (!entry) { window.entryResult = 'no-entry'; return; }
+              entry.file(async (file) => {
+                window.entryResult = file.name + ':' + (await file.text());
+              }, (err) => {
+                window.entryResult = 'err:' + String(err);
+              });
+            });
+          </script>
+        </body></html>
+        """
+        loadHTML(html, in: web)
+
+        let pb = NSPasteboard.withUniqueName()
+        defer { pb.releaseGlobally() }
+
+        // 1) clearContents() erhöht changeCount, Pasteboard ist aber noch leer -> darf nicht hängen bleiben.
+        pb.clearContents()
+        XCTAssertFalse(panel.startExternalDragTrackingIfNeeded(pasteboard: pb, startTimer: false))
+
+        // 2) Quelle schreibt Datei mit demselben changeCount -> Snapshot greift.
+        let item = NSPasteboardItem()
+        item.setString(fileURL.absoluteString, forType: .fileURL)
+        pb.writeObjects([item])
+        XCTAssertTrue(panel.startExternalDragTrackingIfNeeded(pasteboard: pb, startTimer: false))
+
+        // 3) Finder/CoreDrag leert das Drag-Pasteboard sofort beim Loslassen.
+        pb.clearContents()
+
+        // 4) Drop muss trotzdem die echten Dateibytes und ein funktionierendes webkitGetAsEntry liefern.
+        let dropDone = expectation(description: "dropAfterClear")
+        panel.finishExternalDrag(pasteboard: pb, cssDropPoint: CGPoint(x: 60, y: 50)) { ok in
+            XCTAssertTrue(ok)
+            dropDone.fulfill()
+        }
+        wait(for: [dropDone], timeout: 5)
+
+        let entryResult = try evalJS("new Promise(r => setTimeout(() => r(window.entryResult), 50))", in: web) as? String
+        XCTAssertEqual(entryResult, "abgabe.txt:Hallo aus Kiosk-Drop")
+    }
+
+    /// Testet echtes In-Page-Drag-&-Drop über echte NSEvents (Mousedown/Dragged/Mouseup)
+    /// auf `presentationLevel` inkl. Capture-Phase `stopPropagation()` und `onNativeMouseUp`-Aufräumen.
+    func testInPageRealMouseDragAndNativeMouseUpCleanupAtPresentationLevel() throws {
+        let panel = OverlayPanel()
+        defer { panel.orderOut(nil) }
+        panel.level = OverlayPanel.presentationLevel
+        panel.orderFrontRegardless()
+        panel.makeKey()
+        let web = try XCTUnwrap(panel.contentView?.subviews.compactMap { $0 as? WKWebView }.first)
+
+        let html = """
+        <!doctype html><html><body style="margin:0">
+          <div id="src" draggable="true" style="position:fixed;left:20px;top:20px;width:80px;height:40px">Card</div>
+          <div id="dst" style="position:fixed;left:180px;top:20px;width:120px;height:80px">Drop</div>
+          <script>
+            window.log = [];
+            const src = document.getElementById('src');
+            const dst = document.getElementById('dst');
+            document.addEventListener('dragstart', (e) => {
+              e.dataTransfer.setData('text/plain', 'real-drag-1');
+              e.dataTransfer.setData('application/x-tag', '');
+              e.stopPropagation();
+            }, true);
+            src.addEventListener('dragend', (e) => window.log.push('end:' + e.dataTransfer.dropEffect));
+            dst.addEventListener('dragover', (e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; });
+            dst.addEventListener('drop', (e) => {
+              e.preventDefault();
+              window.log.push('drop:' + e.dataTransfer.getData('text/plain') + ':hasTag=' + e.dataTransfer.types.includes('application/x-tag'));
+            });
+          </script>
+        </body></html>
+        """
+        loadHTML(html, in: web)
+        panel.setHighLevelDragBridge(true)
+        _ = try evalJS("window.__virtualDragBridge.isEnabled()", in: web)
+
+        func send(_ type: NSEvent.EventType, x: CGFloat, y: CGFloat) {
+            let webPt = NSPoint(x: x, y: web.isFlipped ? y : (web.bounds.height - y))
+            let winPt = web.convert(webPt, to: nil)
+            let ev = NSEvent.mouseEvent(with: type,
+                                        location: winPt,
+                                        modifierFlags: [],
+                                        timestamp: ProcessInfo.processInfo.systemUptime,
+                                        windowNumber: panel.windowNumber,
+                                        context: nil,
+                                        eventNumber: 1,
+                                        clickCount: 1,
+                                        pressure: type == .leftMouseUp ? 0 : 1)!
+            panel.sendEvent(ev)
+            RunLoop.current.run(until: Date().addingTimeInterval(0.04))
+        }
+
+        send(.leftMouseDown, x: 50, y: 40)
+        send(.leftMouseDragged, x: 75, y: 40)
+        send(.leftMouseDragged, x: 220, y: 50)
+        send(.leftMouseUp, x: 220, y: 50)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+
+        let logJSON = try evalJS("JSON.stringify(window.log)", in: web) as? String
+        XCTAssertEqual(logJSON, #"["drop:real-drag-1:hasTag=true","end:copy"]"#)
+
+        // Startet man einen Drag und lässt außerhalb los, räumt onNativeMouseUp sauber auf.
+        send(.leftMouseDown, x: 50, y: 40)
+        send(.leftMouseDragged, x: 75, y: 40)
+        let cleanupLog = try evalJS("""
+            (function() {
+              window.log = [];
+              window.__virtualDragBridge.onNativeMouseUp();
+              return JSON.stringify(window.log);
+            })();
+            """, in: web) as? String
+        XCTAssertEqual(cleanupLog, #"["end:none"]"#)
+    }
+
+    /// Schmale/mobile Seiten (z. B. ChatGPT < 768 px) deaktivieren eigene dragover/drop-Handler,
+    /// haben aber versteckte <input type="file"> im Composer. Der Fallback muss die Datei trotzdem
+    /// annehmen (ohne Kamera-Inputs zu wählen und ohne bei eigenen drop-Handlern doppelt auszulösen).
+    func testNarrowLayoutHiddenFileInputFallbackForPNGDrops() throws {
+        let panel = OverlayPanel()
+        defer { panel.orderOut(nil) }
+        let web = try XCTUnwrap(panel.contentView?.subviews.compactMap { $0 as? WKWebView }.first)
+
+        let html = """
+        <!doctype html><html><body style="margin:0">
+          <form id="composer" style="position:fixed;left:0;top:0;width:400px;height:200px">
+            <input id="camera" type="file" accept="image/*" capture="environment" style="display:none" />
+            <input id="files" type="file" style="display:none" />
+            <div id="area" style="width:400px;height:200px">Ask</div>
+          </form>
+          <script>
+            window.received = [];
+            for (const id of ['camera', 'files']) {
+              document.getElementById(id).addEventListener('change', (e) => {
+                window.received.push(id + ':' + (e.target.files[0]?.name || ''));
+              });
+            }
+          </script>
+        </body></html>
+        """
+        loadHTML(html, in: web)
+
+        // 1) Nativer dragover/drop ohne Seiten-Handler -> Bubble-Fallback nimmt PNG an.
+        let nativeRes = try evalJS("""
+            (function() {
+              const dt = new DataTransfer();
+              dt.items.add(new File([new Uint8Array([1, 2, 3])], 'shot.png', { type: 'image/png' }));
+              const area = document.getElementById('area');
+              const over = new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt });
+              area.dispatchEvent(over);
+              const drop = new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt });
+              area.dispatchEvent(drop);
+              return JSON.stringify({ overDP: over.defaultPrevented, dropDP: drop.defaultPrevented, received: window.received });
+            })();
+            """, in: web) as? String
+        XCTAssertEqual(nativeRes, #"{"overDP":true,"dropDP":true,"received":["files:shot.png"]}"#)
+
+        // 2) High-Level-Bridge externalDrop -> greift ebenfalls auf das versteckte Composer-Input.
+        let done = expectation(description: "highLevelFallback")
+        let payload = BrowserDragPayload(
+            files: [.init(name: "kiosk-shot.png", mimeType: "image/png", base64: Data([1, 2, 3]).base64EncodedString())],
+            strings: [:]
+        )
+        panel.deliverExternalDragDrop(at: CGPoint(x: 100, y: 100), payload: payload) { ok in
+            XCTAssertTrue(ok)
+            done.fulfill()
+        }
+        wait(for: [done], timeout: 5)
+        let afterBoth = try evalJS("JSON.stringify(window.received)", in: web) as? String
+        XCTAssertEqual(afterBoth, #"["files:shot.png","files:kiosk-shot.png"]"#)
     }
 
     private func loadHTML(_ html: String, in web: WKWebView) {
